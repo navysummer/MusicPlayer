@@ -1,9 +1,13 @@
 <script setup>
 import { ref, reactive, computed, onMounted, onBeforeUnmount, nextTick, watch } from "vue";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import UrlModal from "./components/UrlModal.vue";
 import SettingsModal from "./components/SettingsModal.vue";
+import SearchModal from "./components/SearchModal.vue";
+import MvModal from "./components/MvModal.vue";
 import Toast from "./components/Toast.vue";
+import { credsFor } from "./creds.js";
 
 const audioEl = ref(null);
 const seekEl = ref(null);
@@ -18,9 +22,26 @@ const loadingText = ref("正在解析音频…");
 
 const urlModalOpen = ref(false);
 const settingsOpen = ref(false);
+const searchOpen = ref(false);
+const mvOpen = ref(false);
+const mvLoading = ref(false);
+const mvInfo = ref(null);
+const mvError = ref("");
+const lyricPreviewOpen = ref(false);
+const lyricPreviewTitle = ref("");
+const lyricPreviewText = ref("");
+const artistAvatars = reactive({});
+const lyricPreviewLoading = ref(false);
 const toastVisible = ref(false);
 const toastMsg = ref("");
 const toastIsErr = ref(false);
+
+const downloadDir = ref(localStorage.getItem("qinyun.downloadDir") || "");
+const downloadingKeys = ref([]);
+const downloadProgress = ref({});
+
+let extrasToken = 0;
+const eventUnlisteners = [];
 
 const playingState = ref(false);
 const iconVolHidden = ref(false);
@@ -39,6 +60,7 @@ const state = reactive({
   streamUrl: null,
   lyrics: [],
   lrcContent: null,
+  onlineSong: null,
   idleTimer: null,
   scrubbing: false,
   miniMode: false,
@@ -67,10 +89,51 @@ const songAlbum = computed(() => {
   return state.metadata?.album || "";
 });
 
+const artistAvatar = computed(() => {
+  const key = state.onlineSong?.artist || state.metadata?.artist || "";
+  if (!key) return null;
+  return artistAvatars[key] || null;
+});
+
+const downloadList = computed(() => {
+  return downloadingKeys.value.map((key) => {
+    const p = downloadProgress.value[key] || {};
+    const pct = p.total > 0 ? Math.min(100, Math.round((p.downloaded / p.total) * 100)) : 0;
+    let text = "解析音源中…";
+    if (p.status === "downloading") {
+      text = p.total > 0 ? `${pct}% · ${fmtBytes(p.downloaded)} / ${fmtBytes(p.total)}` : fmtBytes(p.downloaded);
+    } else if (p.status === "done") {
+      text = "已完成";
+    }
+    return { key, title: p.title || "未命名曲目", text, pct: p.status === "done" ? 100 : pct };
+  });
+});
+
 const currentIndexDisplay = computed(() => {
   if (currentIndex.value < 0 || playlist.value.length === 0) return "";
   return `${currentIndex.value + 1} / ${playlist.value.length}`;
 });
+
+const SOURCE_LABELS = {
+  netease: "网易云",
+  kuwo: "酷我",
+  migu: "咪咕",
+  qq: "QQ音乐",
+  kugou: "酷狗",
+  qianqian: "千千",
+  bilibili: "哔哩哔哩",
+};
+
+function sourceLabel(key) {
+  return SOURCE_LABELS[key] || key;
+}
+
+function fmtBytes(n) {
+  if (!n || !isFinite(n)) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
 
 // ---------- LRC parsing ----------
 function parseLRC(text) {
@@ -148,6 +211,7 @@ function scrollToCurrentLyric() {
 function loadAudio(meta, streamUrl, lrcContent) {
   state.metadata = meta;
   state.streamUrl = streamUrl;
+  state.onlineSong = null;
   state.lyrics = [];
 
   if (lrcContent) {
@@ -170,6 +234,207 @@ function loadAudio(meta, streamUrl, lrcContent) {
   emptyVisible.value = false;
 }
 
+function toMetadata(song) {
+  return {
+    title: song.title || "未知曲目",
+    artist: song.artist || "未知歌手",
+    album: song.album || "",
+    cover_art: song.cover || null,
+    duration: song.duration || 0,
+    lyrics: null,
+  };
+}
+
+function toPlaylistItem(song) {
+  return {
+    path: song.cover || "",
+    isUrl: true,
+    isOnline: true,
+    online: song,
+    metadata: toMetadata(song),
+  };
+}
+
+function cacheArtistAvatar(name, url) {
+  if (name && url) artistAvatars[name] = url;
+}
+
+function resetOnlineExtras() {
+  state.onlineSong = null;
+}
+
+async function playOnlineSong(song) {
+  const token = ++extrasToken;
+  state.onlineSong = song;
+  state.metadata = toMetadata(song);
+  state.streamUrl = null;
+  state.lyrics = [];
+  currentLyricIndex.value = -1;
+  emptyVisible.value = false;
+  loadingVisible.value = true;
+  loadingText.value = "正在解析音源…";
+
+  if (audioEl.value.src) {
+    audioEl.value.pause();
+    audioEl.value.removeAttribute("src");
+    audioEl.value.load();
+  }
+
+  try {
+    const res = await invoke("online_song_url", { song, credentials: credsFor() });
+    if (token !== extrasToken) return;
+    state.streamUrl = res.url;
+    audioEl.value.src = res.url;
+    audioEl.value.volume = volume.value / 100;
+    audioEl.value.play().catch(() => {});
+    loadingVisible.value = false;
+    if (res.preview) {
+      toast("此曲目仅能试听片段，建议切换其他搜索源", true);
+    }
+  } catch (err) {
+    if (token !== extrasToken) return;
+    loadingVisible.value = false;
+    emptyVisible.value = false;
+    toast(typeof err === "string" ? err : String(err), true);
+    return;
+  }
+
+  invoke("online_lyric", { song })
+    .then((text) => {
+      if (token !== extrasToken || !text) return;
+      const parsed = parseLRC(text);
+      if (parsed.length) {
+        state.lyrics = parsed;
+        currentLyricIndex.value = -1;
+        updateLyricIndex(audioEl.value?.currentTime || 0);
+      }
+    })
+    .catch(() => {});
+
+  const artist = song.artist || "";
+  if (artist && artistAvatars[artist]) {
+    /* already cached */
+  } else {
+    invoke("online_artist_avatar", { song })
+      .then((url) => {
+        if (url) cacheArtistAvatar(artist, url);
+      })
+      .catch(() => {});
+  }
+}
+
+async function openLyricPreview(song) {
+  lyricPreviewOpen.value = true;
+  lyricPreviewLoading.value = true;
+  lyricPreviewTitle.value = song.title;
+  lyricPreviewText.value = "";
+  try {
+    const text = await invoke("online_lyric", { song });
+    lyricPreviewText.value = text || "";
+  } catch (err) {
+    lyricPreviewText.value = "";
+    toast(typeof err === "string" ? err : String(err), true);
+  } finally {
+    lyricPreviewLoading.value = false;
+  }
+}
+
+async function openMv(song) {
+  mvOpen.value = true;
+  mvLoading.value = true;
+  mvInfo.value = null;
+  mvError.value = "";
+  try {
+    const info = await invoke("online_mv", { song });
+    mvInfo.value = info;
+  } catch (err) {
+    mvError.value = typeof err === "string" ? err : String(err);
+  } finally {
+    mvLoading.value = false;
+  }
+}
+
+async function chooseDownloadDir() {
+  try {
+    const dir = await invoke("open_folder_dialog");
+    if (dir) {
+      downloadDir.value = dir;
+      try {
+        localStorage.setItem("qinyun.downloadDir", dir);
+      } catch {
+        /* ignore */
+      }
+    }
+  } catch (err) {
+    toast(typeof err === "string" ? err : String(err), true);
+  }
+}
+
+function downloadKey(song) {
+  return `${song.source}:${song.id}`;
+}
+
+async function ensureDownloadDir() {
+  if (downloadDir.value) return downloadDir.value;
+  await chooseDownloadDir();
+  return downloadDir.value;
+}
+
+async function downloadSong(song) {
+  const key = downloadKey(song);
+  if (downloadingKeys.value.includes(key)) return;
+  const dir = await ensureDownloadDir();
+  if (!dir) return;
+
+  downloadingKeys.value = [...downloadingKeys.value, key];
+  downloadProgress.value = {
+    ...downloadProgress.value,
+    [key]: { status: "resolving", title: song.title, downloaded: 0, total: 0 },
+  };
+  try {
+    const res = await invoke("online_download", { song, dir, credentials: credsFor() });
+    const p = downloadProgress.value[key] || {};
+    downloadProgress.value = {
+      ...downloadProgress.value,
+      [key]: { ...p, status: "done", path: res.path, total: res.size || p.total || 0, downloaded: res.size || p.downloaded || 0 },
+    };
+    toast(`已载入曲卷：${res.path.split("/").pop()}`);
+    setTimeout(() => {
+      downloadingKeys.value = downloadingKeys.value.filter((k) => k !== key);
+    }, 1600);
+  } catch (err) {
+    downloadingKeys.value = downloadingKeys.value.filter((k) => k !== key);
+    toast(typeof err === "string" ? err : String(err), true);
+  }
+}
+
+function songFromPlaylistItem(item) {
+  if (item.isOnline && item.online) return item.online;
+  return null;
+}
+
+function addOnlineSong(song, autoplay) {
+  playlist.value.push(toPlaylistItem(song));
+  if (autoplay || currentIndex.value < 0) {
+    playTrack(playlist.value.length - 1);
+  }
+}
+
+function addOnlineSongs(songs) {
+  if (!songs || !songs.length) return;
+  for (const song of songs) {
+    playlist.value.push(toPlaylistItem(song));
+  }
+  if (currentIndex.value < 0) playTrack(0);
+  showPlaylist.value = true;
+}
+
+function playSearchSong(song) {
+  playlist.value.push(toPlaylistItem(song));
+  playTrack(playlist.value.length - 1);
+  searchOpen.value = false;
+}
+
 async function openMedia(uri) {
   if (!uri) return;
   loadingVisible.value = true;
@@ -190,7 +455,13 @@ async function playTrack(index) {
   if (index < 0 || index >= playlist.value.length) return;
   currentIndex.value = index;
   const track = playlist.value[index];
+  if (track.isOnline && track.online) {
+    await playOnlineSong(track.online);
+    return;
+  }
   if (track.isUrl) {
+    extrasToken++;
+    resetOnlineExtras();
     emptyVisible.value = false;
     loadingVisible.value = true;
     loadingText.value = "正在连接网络…";
@@ -208,6 +479,8 @@ async function playTrack(index) {
     audioEl.value.play().catch(() => {});
     loadingVisible.value = false;
   } else {
+    extrasToken++;
+    resetOnlineExtras();
     await openMedia(track.path);
   }
 }
@@ -325,6 +598,8 @@ async function removeTrack(index) {
       state.metadata = null;
       state.streamUrl = null;
       state.lyrics = [];
+      extrasToken++;
+      resetOnlineExtras();
       emptyVisible.value = true;
       if (audioEl.value) {
         audioEl.value.pause();
@@ -342,6 +617,8 @@ function clearPlaylist() {
   state.metadata = null;
   state.streamUrl = null;
   state.lyrics = [];
+  extrasToken++;
+  resetOnlineExtras();
   emptyVisible.value = true;
   if (audioEl.value) {
     audioEl.value.pause();
@@ -499,6 +776,18 @@ function onKeydown(e) {
     if (e.key === "Escape") urlModalOpen.value = false;
     return;
   }
+  if (searchOpen.value) {
+    if (e.key === "Escape") searchOpen.value = false;
+    return;
+  }
+  if (mvOpen.value) {
+    if (e.key === "Escape") closeMv();
+    return;
+  }
+  if (lyricPreviewOpen.value) {
+    if (e.key === "Escape") lyricPreviewOpen.value = false;
+    return;
+  }
   switch (e.key) {
     case " ":
       e.preventDefault();
@@ -538,7 +827,18 @@ function onKeydown(e) {
     case "P":
       playPrev();
       break;
+    case "s":
+    case "S":
+      searchOpen.value = true;
+      break;
   }
+}
+
+function closeMv() {
+  mvOpen.value = false;
+  mvLoading.value = false;
+  mvInfo.value = null;
+  mvError.value = "";
 }
 
 // ---------- Lifecycle ----------
@@ -546,6 +846,15 @@ onMounted(() => {
   document.addEventListener("keydown", onKeydown);
   window.addEventListener("dragover", (e) => e.preventDefault());
   window.addEventListener("drop", (e) => e.preventDefault());
+
+  listen("download-progress", (event) => {
+    const p = event.payload || {};
+    const key = `${p.source}:${p.id}`;
+    downloadProgress.value = { ...downloadProgress.value, [key]: p };
+    if (downloadList.value.some((d) => d.key === key && d.pct === 100)) {
+      /* completion is cleared by downloadSong */
+    }
+  }).then((un) => eventUnlisteners.push(un)).catch(() => {});
 
   const win = window.__TAURI__?.getCurrentWindow();
   if (win) {
@@ -585,6 +894,9 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   document.removeEventListener("keydown", onKeydown);
+  for (const un of eventUnlisteners) {
+    try { un(); } catch { /* ignore */ }
+  }
   invoke("stop_playback").catch(() => {});
 });
 </script>
@@ -601,6 +913,10 @@ onBeforeUnmount(() => {
         </div>
       </div>
       <div class="top-actions">
+        <button class="tbtn primary" title="搜索 (S)" @click="searchOpen = true">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M10.5 3a7.5 7.5 0 0 1 5.964 12.043l4.246 4.247a1 1 0 1 1-1.414 1.414l-4.247-4.246A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z"/></svg>
+          寻音
+        </button>
         <button class="tbtn ghost" @click="urlModalOpen = true">
           <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M10.6 13.4a1 1 0 0 1-1.4 0 4 4 0 0 1 0-5.7l4-4a4 4 0 1 1 5.7 5.7l-1.8 1.8a1 1 0 1 1-1.4-1.4l1.8-1.8a2 2 0 0 0-2.9-2.9l-4 4a2 2 0 0 0 0 2.9 1 1 0 0 1 0 1.4Z"/><path fill="currentColor" d="M13.4 10.6a1 1 0 0 1 1.4 0 4 4 0 0 1 0 5.7l-4 4a4 4 0 1 1-5.7-5.7l1.8-1.8a1 1 0 1 1 1.4 1.4l-1.8 1.8a2 2 0 0 0 2.9 2.9l4-4a2 2 0 0 0 0-2.9 1 1 0 0 1 0-1.4Z"/></svg>
           网络播放
@@ -628,7 +944,8 @@ onBeforeUnmount(() => {
         <h2>银屏静候 · 一曲清音</h2>
         <p>打开本地音律，或粘贴一曲网络清音，<br/>mp3 · flac · wav · ogg · aac · m4a · wma 皆可相迎</p>
         <div class="empty-buttons">
-          <button class="primary big" @click="openFileDialog">选择文件</button>
+          <button class="primary big" @click="searchOpen = true">寻音搜索</button>
+          <button class="ghost big" @click="openFileDialog">选择文件</button>
           <button class="ghost big" @click="openFolderDialog">选择文件夹</button>
           <button class="ghost big" @click="urlModalOpen = true">粘贴网络地址</button>
         </div>
@@ -657,9 +974,28 @@ onBeforeUnmount(() => {
             <div class="cover-ring"></div>
           </div>
           <div class="song-info">
+            <div v-if="state.onlineSong" class="artist-badge">
+              <div
+                class="artist-avatar"
+                :class="{ empty: !artistAvatar }"
+                :style="artistAvatar ? { backgroundImage: `url(${artistAvatar})` } : {}"
+              >
+                <span v-if="!artistAvatar">{{ (songArtist || "乐").slice(0, 1) }}</span>
+              </div>
+              <div class="artist-badge-text">
+                <span class="artist-name">{{ songArtist }}</span>
+                <span class="source-pill" :class="'tag-' + state.onlineSong.source">
+                  {{ sourceLabel(state.onlineSong.source) }}
+                </span>
+              </div>
+            </div>
             <h3 class="song-title">{{ songTitle }}</h3>
-            <p class="song-artist">{{ songArtist }}</p>
+            <p v-if="!state.onlineSong" class="song-artist">{{ songArtist }}</p>
             <p v-if="songAlbum" class="song-album">{{ songAlbum }}</p>
+            <div v-if="state.onlineSong" class="song-extra-actions">
+              <button class="mini-action" @click="openMv(state.onlineSong)">观赏 MV</button>
+              <button class="mini-action" @click="downloadSong(state.onlineSong)">下载曲目</button>
+            </div>
           </div>
         </div>
         <div class="lyrics-section" v-if="state.lyrics.length > 0">
@@ -706,7 +1042,10 @@ onBeforeUnmount(() => {
           @dblclick="playTrack(i)"
         >
           <div class="item-info">
-            <span class="item-title">{{ item.metadata?.title || '未知曲目' }}</span>
+            <span class="item-title">
+              <span v-if="item.isOnline" class="item-source-dot" :class="'tag-' + item.online?.source" :title="sourceLabel(item.online?.source)"></span>
+              {{ item.metadata?.title || '未知曲目' }}
+            </span>
             <span class="item-artist">{{ item.metadata?.artist || '' }}</span>
           </div>
           <div class="item-controls">
@@ -775,6 +1114,57 @@ onBeforeUnmount(() => {
     <!-- modals & toast -->
     <UrlModal :open="urlModalOpen" @close="urlModalOpen = false" @submit="onUrlSubmit" />
     <SettingsModal :open="settingsOpen" @close="settingsOpen = false" />
+    <SearchModal
+      :open="searchOpen"
+      :downloading-keys="downloadingKeys"
+      :download-dir="downloadDir"
+      @close="searchOpen = false"
+      @play="playSearchSong"
+      @add="(s) => addOnlineSong(s, false)"
+      @add-many="addOnlineSongs"
+      @download="downloadSong"
+      @mv="openMv"
+      @lyric="openLyricPreview"
+      @choose-dir="chooseDownloadDir"
+      @toast="toast"
+    />
+    <MvModal :open="mvOpen" :info="mvInfo" :loading="mvLoading" :error="mvError" @close="closeMv" />
+
+    <!-- lyric preview -->
+    <div v-if="lyricPreviewOpen" class="modal" @click.self="lyricPreviewOpen = false">
+      <div class="modal-card lyric-preview-card">
+        <div class="search-head">
+          <div>
+            <h3>词卷</h3>
+            <p class="modal-hint">{{ lyricPreviewTitle }}</p>
+          </div>
+          <button class="icon-btn" title="关闭" @click="lyricPreviewOpen = false">
+            <svg viewBox="0 0 24 24" width="14" height="14">
+              <path fill="currentColor" d="M6.4 5 12 10.6 17.6 5 19 6.4 13.4 12 19 17.6 17.6 19 12 13.4 6.4 19 5 17.6 10.6 12 5 6.4 6.4 5Z"/>
+            </svg>
+          </button>
+        </div>
+        <div class="lyric-preview-body">
+          <div v-if="lyricPreviewLoading" class="search-state"><div class="spinner"></div><p>正在寻觅词句…</p></div>
+          <pre v-else-if="lyricPreviewText" class="lyric-raw">{{ lyricPreviewText }}</pre>
+          <div v-else class="search-state"><p>此曲暂无词卷</p></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- download panel -->
+    <div v-if="downloadList.length" class="download-panel">
+      <div class="download-panel-head">下载中 · {{ downloadList.length }}</div>
+      <div v-for="d in downloadList" :key="d.key" class="download-row">
+        <div class="download-row-top">
+          <span class="download-title" :title="d.title">{{ d.title }}</span>
+          <span class="download-pct">{{ d.pct }}%</span>
+        </div>
+        <div class="download-bar"><div class="download-bar-fill" :style="{ width: d.pct + '%' }"></div></div>
+        <div class="download-text">{{ d.text }}</div>
+      </div>
+    </div>
+
     <Toast :message="toastMsg" :is-err="toastIsErr" :visible="toastVisible" />
   </div>
 </template>

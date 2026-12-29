@@ -4,7 +4,10 @@ use std::io::Read;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::thread;
-use tiny_http::{Header, Response, Server};
+use std::time::Duration;
+use tiny_http::{Header, Response, Server, StatusCode};
+
+const REMOTE_UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
 
 pub struct StreamServer {
     port: u16,
@@ -46,10 +49,15 @@ impl StreamServer {
                 };
 
                 let url = request.url().to_string();
+                if let Some(query) = url.strip_prefix("/remote?") {
+                    let bw = bytes_written.clone();
+                    let q = query.to_string();
+                    thread::spawn(move || handle_remote(request, &q, bw));
+                    continue;
+                }
                 let path = url
                     .strip_prefix("/stream?path=")
-                    .or_else(|| url.strip_prefix("/stream?path="))
-                    .map(|p| urlencoding_decode(p))
+                    .map(uri_decode)
                     .unwrap_or_default();
 
                 if path.is_empty() {
@@ -152,20 +160,172 @@ impl StreamServer {
     }
 }
 
-fn urlencoding_decode(s: &str) -> String {
+pub fn uri_encode(s: &str) -> String {
     let mut result = String::new();
-    let mut chars = s.chars();
-    while let Some(c) = chars.next() {
-        if c == '%' {
-            let hex: String = chars.by_ref().take(2).collect();
-            if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+    for byte in s.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
                 result.push(byte as char);
             }
-        } else {
-            result.push(c);
+            _ => result.push_str(&format!("%{:02X}", byte)),
         }
     }
     result
+}
+
+pub fn uri_decode(s: &str) -> String {
+    fn hex(b: u8) -> Option<u8> {
+        match b {
+            b'0'..=b'9' => Some(b - b'0'),
+            b'a'..=b'f' => Some(b - b'a' + 10),
+            b'A'..=b'F' => Some(b - b'A' + 10),
+            _ => None,
+        }
+    }
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h << 4) | l);
+                i += 3;
+                continue;
+            }
+        }
+        if b == b'+' {
+            out.push(b' ');
+        } else {
+            out.push(b);
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Local proxy URL for remote media (audio / video). `referer` is sent upstream.
+pub fn remote_url(port: u16, url: &str, referer: &str) -> String {
+    format!(
+        "http://127.0.0.1:{}/remote?url={}&ref={}",
+        port,
+        uri_encode(url),
+        uri_encode(referer)
+    )
+}
+
+struct CountingReader<R: Read> {
+    inner: R,
+    counter: Arc<AtomicU64>,
+}
+
+impl<R: Read> Read for CountingReader<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.inner.read(buf)?;
+        if n > 0 {
+            self.counter.fetch_add(n as u64, Ordering::SeqCst);
+        }
+        Ok(n)
+    }
+}
+
+fn hdr(name: &str, value: &str) -> Option<Header> {
+    Header::from_bytes(name.as_bytes(), value.as_bytes()).ok()
+}
+
+fn handle_remote(request: tiny_http::Request, query: &str, bytes_written: Arc<AtomicU64>) {
+    let mut url = String::new();
+    let mut referer = String::new();
+    for pair in query.split('&') {
+        if let Some(v) = pair.strip_prefix("url=") {
+            url = uri_decode(v);
+        } else if let Some(v) = pair.strip_prefix("ref=") {
+            referer = uri_decode(v);
+        }
+    }
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        let _ = request.respond(Response::from_string("Invalid url").with_status_code(400));
+        return;
+    }
+
+    let agent = ureq::AgentBuilder::new()
+        .timeout_connect(Duration::from_secs(10))
+        .timeout_read(Duration::from_secs(30))
+        .user_agent(REMOTE_UA)
+        .build();
+    let range = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Range"))
+        .map(|h| h.value.as_str().to_string());
+    let cookie = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("Cookie"))
+        .map(|h| h.value.as_str().to_string());
+
+    let mut req = agent.get(&url).set("Accept", "*/*");
+    if !referer.is_empty() {
+        req = req.set("Referer", &referer);
+        if let Ok(origin) = origin_of(&referer) {
+            req = req.set("Origin", &origin);
+        }
+    }
+    if let Some(r) = range.as_deref() {
+        req = req.set("Range", r);
+    }
+    if let Some(c) = cookie.as_deref() {
+        req = req.set("Cookie", c);
+    }
+
+    let resp = match req.call() {
+        Ok(r) => r,
+        Err(e) => {
+            let _ = request.respond(
+                Response::from_string(format!("Upstream error: {}", e)).with_status_code(502),
+            );
+            return;
+        }
+    };
+
+    let status = resp.status();
+    let mut headers: Vec<Header> = Vec::new();
+    if let Ok(h) = Header::from_bytes(&b"Content-Type"[..], resp.header("content-type").unwrap_or("application/octet-stream").as_bytes()) {
+        headers.push(h);
+    }
+    if let Some(cr) = resp.header("content-range") {
+        if let Some(h) = hdr("Content-Range", cr) {
+            headers.push(h);
+        }
+    }
+    if let Some(ar) = resp.header("accept-ranges") {
+        if let Some(h) = hdr("Accept-Ranges", ar) {
+            headers.push(h);
+        }
+    }
+    if let Some(h) = hdr("Cache-Control", "no-store") {
+        headers.push(h);
+    }
+    let content_length = resp
+        .header("content-length")
+        .and_then(|v| v.trim().parse::<usize>().ok());
+
+    let reader = CountingReader {
+        inner: resp.into_reader(),
+        counter: bytes_written,
+    };
+    let response = Response::new(StatusCode(status), headers, reader, content_length, None).boxed();
+    let _ = request.respond(response);
+}
+
+fn origin_of(url: &str) -> std::result::Result<String, ()> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))
+        .ok_or(())?;
+    let host = rest.split('/').next().ok_or(())?;
+    let scheme = if url.starts_with("https://") { "https" } else { "http" };
+    Ok(format!("{}://{}", scheme, host))
 }
 
 fn parse_range(range: &str, file_size: u64) -> (u64, u64) {

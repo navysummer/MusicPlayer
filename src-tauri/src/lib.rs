@@ -1,4 +1,5 @@
 mod metadata;
+mod online;
 mod stream;
 mod update;
 
@@ -10,9 +11,17 @@ use std::sync::Mutex;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
-struct AppState {
+pub struct AppState {
     stream_server: Mutex<stream::StreamServer>,
     current_path: Mutex<Option<String>>,
+}
+
+pub fn ensure_stream_port(state: &tauri::State<'_, AppState>) -> Result<u16, String> {
+    let mut server = state.stream_server.lock().map_err(|e| e.to_string())?;
+    if !server.is_active() {
+        server.start().map_err(|e| e.to_string())?;
+    }
+    Ok(server.port())
 }
 
 #[derive(Debug, Serialize)]
@@ -227,6 +236,14 @@ pub fn run() {
             scan_folder,
             open_external,
             check_update,
+            online::online_search,
+            online::online_song_url,
+            online::remote_stream_url,
+            online::online_lyric,
+            online::online_artist_avatar,
+            online::online_mv,
+            online::online_playlist,
+            online::online_download,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
