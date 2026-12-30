@@ -1,8 +1,9 @@
 //! 官方登录页弹窗：在子 webview 中打开音源官方登录页，用户在其中完成登录后，
 //! 自动捕获该站点（含 HttpOnly / secure）的 Cookie 并返回，供前端保存为凭据。
 //!
-//! 仅适用于通过「登录后设置 Cookie」来解锁完整播放的音源（网易云 / QQ / 酷狗）。
-//! Jamendo 的凭据是开发者 client_id（API 密钥），并非登录 Cookie，不在此列。
+//! 仅适用于通过「登录后设置 Cookie」来解锁完整播放的音源（网易云 / QQ / 酷狗 /
+//! Apple Music / Moov）。Jamendo 的凭据是开发者 client_id（API 密钥），并非登录
+//! Cookie，不在此列。
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
@@ -54,6 +55,15 @@ impl LoginSpec {
                 cookie_url: "https://music.apple.com/",
                 key_groups: &[&["media-user-token"]],
                 title: "Apple Music 登录",
+            }),
+            // Moov（香港）：登录后会在 moov.hk 上设置 MOOVUUID（设备 ID）与
+            // MTGSESSIONID（VIP 会话）。两者须成对捕获：播放 API 会校验会话绑定的
+            // 设备 ID，故要求同时出现两个 Cookie 才视为已登录。
+            "moov" => Some(LoginSpec {
+                login_url: "https://moov.hk/",
+                cookie_url: "https://moov.hk/",
+                key_groups: &[&["MOOVUUID"], &["MTGSESSIONID"]],
+                title: "Moov 登录",
             }),
             _ => None,
         }
@@ -172,6 +182,7 @@ fn domain_suffix(source: &str) -> Option<&'static str> {
         "qq" => Some("qq.com"),
         "kugou" => Some("kugou.com"),
         "apple" => Some("apple.com"),
+        "moov" => Some("moov.hk"),
         _ => None,
     }
 }
@@ -305,6 +316,24 @@ mod tests {
         assert!(cookies_logged_in(&cookies, &spec));
     }
 
+    #[test]
+    fn moov_detects_uuid_and_session() {
+        let spec = LoginSpec::for_source("moov").unwrap();
+        let cookies = vec![
+            cookie("MOOVUUID", "7A1DA713-6CC7-461F-91BD-595DF18C159F"),
+            cookie("MTGSESSIONID", "sess123"),
+        ];
+        assert!(cookies_logged_in(&cookies, &spec));
+    }
+
+    #[test]
+    fn moov_without_session_is_not_logged_in() {
+        let spec = LoginSpec::for_source("moov").unwrap();
+        // 仅有设备 ID，缺少会话 Cookie → 未登录。
+        let cookies = vec![cookie("MOOVUUID", "7A1DA713-6CC7-461F-91BD-595DF18C159F")];
+        assert!(!cookies_logged_in(&cookies, &spec));
+    }
+
 }
 
 fn account_label(source: &str, cred: &str) -> Result<String, String> {
@@ -360,6 +389,13 @@ fn account_label(source: &str, cred: &str) -> Result<String, String> {
                 "TIDAL 用户".to_string()
             } else {
                 format!("TIDAL 用户 {}", uid)
+            }
+        }
+        "moov" => {
+            if get(&["MTGSESSIONID"]).is_empty() {
+                "Moov 未登录".to_string()
+            } else {
+                "Moov 用户".to_string()
             }
         }
         _ => "已登录".to_string(),

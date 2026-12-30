@@ -8,7 +8,7 @@ const KEY = "qinyun.source.creds";
 // 支持「官方登录页弹窗」自动获取凭据的音源：后端 online_login_window
 // 会在子 webview 打开官方登录页，用户登录后自动捕获该站点的 Cookie。
 // 其余音源（如 Jamendo 的 client_id 是 API 密钥，非登录 Cookie）仍需手动填写。
-export const POPUP_LOGIN_SOURCES = ["netease", "qq", "kugou", "apple"];
+export const POPUP_LOGIN_SOURCES = ["netease", "qq", "kugou", "apple", "moov"];
 
 // 使用「设备码 OAuth」流程登录的音源：后端 tidal_device_login 会先请求
 // 设备授权码，再弹出官方登录页，轮询 token 端点返回 access_token 凭据。
@@ -68,8 +68,8 @@ export const CRED_SOURCES = [
   {
     key: "moov",
     label: "Moov",
-    login: false,
-    hint: "Moov 完整曲目播放需登录/VIP Cookie：登录 moov.hk 后把该站点的 Cookie 字符串粘贴到下方（含 MOOVUUID）。未配置时仅支持搜索。",
+    login: true,
+    hint: "点击「网页登录」按钮，在弹出的 Moov 官方登录页完成登录后，自动捕获 MOOVUUID 与 MTGSESSIONID Cookie。未登录时仅支持搜索。",
   },
   {
     key: "soda",
