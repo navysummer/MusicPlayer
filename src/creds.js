@@ -82,6 +82,12 @@ export const CRED_SOURCES = [
     login: false,
     hint: "千千音乐免费曲目可直接播放；会员/付费曲目需登录 music.91q.com 后复制 access_token 粘贴到下方（可填 \"access_token xxx\" 或含 access_token=xxx 的 Cookie 串）。",
   },
+  {
+    key: "qingting",
+    label: "蜻蜓 FM",
+    login: false,
+    hint: "蜻蜓 FM 播放需登录态：登录 m.qingting.fm 后复制该站点 Cookie 串粘贴到下方（需含 qingting_id 与 access_token，或 refresh_token 以自动换取）。",
+  },
 ];
 
 export function loadCreds() {

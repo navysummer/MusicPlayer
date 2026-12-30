@@ -2,30 +2,59 @@ mod audius;
 mod apple;
 mod bilibili;
 mod bodian;
+mod buguyy;
 mod ccmixter;
 mod deezer;
+mod fangpi;
 mod fivesing;
+mod fivesong;
 mod fma;
+mod gdstudio;
+mod gequbao;
+mod gequhai;
+mod gequke;
+mod heishan;
+mod htqyy;
+mod itunes;
 mod jamendo;
+mod jbsou;
 mod jiosaavn;
 pub mod login_window;
 mod joox;
+mod kkws;
 mod kugou;
 mod kuwo;
+mod leedodo;
+mod lizhi;
+mod lrts;
+mod mgmp3;
 mod migu;
+mod mitu;
 mod moov;
+mod mp3juice;
+mod myfreemp3;
 mod netease;
 mod opengameart;
 mod qianqian;
+mod qingting;
 mod qobuz;
 mod qq;
 mod soda;
+mod sgogo;
 mod soundcloud;
 mod spotify;
 mod streetvoice;
 mod suno;
 pub mod tidal;
+mod tunehub;
+mod twot58;
 mod wikimediacommons;
+mod xiageba;
+mod xiaobai;
+mod ximalaya;
+mod xmfwav;
+mod yinyuedao;
+mod yinyueku;
 mod youtube;
 
 use crate::stream;
@@ -37,7 +66,7 @@ use tauri::Emitter;
 
 pub const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-pub const SOURCES: [&str; 28] = ["netease", "kuwo", "migu", "qq", "kugou", "bilibili", "audius", "ccmixter", "deezer", "wikimediacommons", "bodian", "fivesing", "jiosaavn", "jamendo", "fma", "opengameart", "joox", "suno", "apple", "qobuz", "qianqian", "soundcloud", "youtube", "spotify", "moov", "streetvoice", "soda", "tidal"];
+pub const SOURCES: [&str; 57] = ["netease", "kuwo", "migu", "qq", "kugou", "bilibili", "audius", "ccmixter", "deezer", "wikimediacommons", "bodian", "fivesing", "jiosaavn", "jamendo", "fma", "opengameart", "joox", "suno", "apple", "qobuz", "qianqian", "soundcloud", "youtube", "spotify", "moov", "streetvoice", "soda", "tidal", "ximalaya", "lizhi", "qingting", "lrts", "itunes", "jbsou", "xiaobai", "mp3juice", "tunehub", "gdstudio", "myfreemp3", "mitu", "buguyy", "mgmp3", "yinyueku", "gequhai", "gequke", "gequbao", "fangpi", "yinyuedao", "htqyy", "twot58", "leedodo", "sgogo", "xmfwav", "xiageba", "fivesong", "kkws", "heishan"];
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -206,6 +235,37 @@ pub fn fetch_json(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)]) -> R
     serde_json::from_str(text.trim()).map_err(|e| format!("响应解析失败: {}", e))
 }
 
+/// POST JSON body，返回响应文本。
+pub fn post_json(
+    agent: &ureq::Agent,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Result<String, String> {
+    let mut req = agent
+        .post(url)
+        .set("Content-Type", "application/json")
+        .set("Accept", "*/*");
+    for (k, v) in headers {
+        req = req.set(k, v);
+    }
+    match req.send_string(body) {
+        Ok(resp) => read_limited(resp.into_reader(), 32 * 1024 * 1024),
+        Err(e) => Err(describe_err(e)),
+    }
+}
+
+/// POST JSON body，解析为 JSON 值。
+pub fn post_json_value(
+    agent: &ureq::Agent,
+    url: &str,
+    headers: &[(&str, &str)],
+    body: &str,
+) -> Result<serde_json::Value, String> {
+    let text = post_json(agent, url, headers, body)?;
+    serde_json::from_str(text.trim()).map_err(|e| format!("响应解析失败: {}", e))
+}
+
 pub fn post_form(
     agent: &ureq::Agent,
     url: &str,
@@ -222,6 +282,49 @@ pub fn post_form(
     match req.send_string(body) {
         Ok(resp) => read_limited(resp.into_reader(), 32 * 1024 * 1024),
         Err(e) => Err(describe_err(e)),
+    }
+}
+
+/// 简化 urljoin：base 形如 "https://host/"（以 / 结尾），path 为相对或绝对路径。
+pub fn urljoin(base: &str, path: &str) -> String {
+    if path.starts_with("http://") || path.starts_with("https://") {
+        return path.to_string();
+    }
+    if path.starts_with('/') {
+        let host = base.trim_end_matches('/');
+        return format!("{}{}", host, path);
+    }
+    format!("{}{}", base.trim_end_matches('/'), path)
+}
+
+/// 跟随重定向，返回最终 URL（Range 请求，避免下载完整响应体）。
+pub fn redirect_url(agent: &ureq::Agent, url: &str, headers: &[(&str, &str)]) -> Result<String, String> {
+    let mut req = agent
+        .get(url)
+        .set("Accept", "*/*")
+        .set("Range", "bytes=0-0");
+    for (k, v) in headers {
+        req = req.set(k, v);
+    }
+    match req.call() {
+        Ok(resp) => Ok(resp.get_url().to_string()),
+        Err(e) => Err(describe_err(e)),
+    }
+}
+
+/// 轻量探测音频直链是否可用（Range 请求，检查响应不是 HTML/JSON）。
+pub fn probe_audio(url: &str, headers: &[(&str, &str)]) -> bool {
+    let a = agent(3, 4);
+    let mut req = a.get(url).set("Accept", "*/*").set("Range", "bytes=0-0");
+    for (k, v) in headers {
+        req = req.set(k, v);
+    }
+    match req.call() {
+        Ok(resp) => {
+            let ct = resp.header("content-type").unwrap_or("").to_lowercase();
+            !ct.contains("text/html") && !ct.contains("application/json")
+        }
+        Err(_) => false,
     }
 }
 
@@ -427,6 +530,275 @@ pub mod md5 {
 }
 
 // ---------------------------------------------------------------------------
+// Minimal HTML/JS helpers (regex-based, no external parser)
+// ---------------------------------------------------------------------------
+
+/// Strip HTML tags from a fragment, trimming surrounding whitespace.
+pub fn strip_tags_html(s: &str) -> String {
+    let mut out = String::new();
+    let mut skip = false;
+    for c in s.chars() {
+        match c {
+            '<' => skip = true,
+            '>' => skip = false,
+            _ if !skip => out.push(c),
+            _ => {}
+        }
+    }
+    out.trim().to_string()
+}
+
+/// Extract the balanced JSON object behind `window.appData = ...` (either
+/// `JSON.parse('...')` or a plain object literal).
+pub fn extract_appdata(js: &str) -> Option<serde_json::Value> {
+    let marker = "window.appData";
+    let idx = js.find(marker)?;
+    let rest = &js[idx + marker.len()..];
+    let brace = rest.find('{')? + idx + marker.len();
+    let mut depth = 0i32;
+    let mut in_str = false;
+    let mut esc = false;
+    for (i, ch) in js[brace..].char_indices() {
+        if in_str {
+            if esc {
+                esc = false;
+            } else if ch == '\\' {
+                esc = true;
+            } else if ch == '"' {
+                in_str = false;
+            }
+        } else {
+            match ch {
+                '"' => in_str = true,
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        let raw = &js[brace..brace + i + 1];
+                        if let Ok(v) = serde_json::from_str(raw) {
+                            return Some(v);
+                        }
+                        // JS single-quoted wrapper may escape inner quotes as \'
+                        return serde_json::from_str(&raw.replace("\\'", "'")).ok();
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+/// Collect `window.NAME = value;` assignments plus any `window.appData` JSON
+/// keys into a single map (appData keys take precedence).
+pub fn extract_window_vars(js: &str) -> serde_json::Map<String, serde_json::Value> {
+    let mut out = serde_json::Map::new();
+    if let Some(app) = extract_appdata(js) {
+        if let Some(obj) = app.as_object() {
+            for (k, v) in obj {
+                out.insert(k.clone(), v.clone());
+            }
+        }
+    }
+    let re_quoted =
+        regex::Regex::new(r#"window\.(\w+)\s*=\s*(['"])(.*?)\2\s*;"#).unwrap();
+    for caps in re_quoted.captures_iter(js) {
+        out.insert(
+            caps[1].to_string(),
+            serde_json::Value::String(caps[3].to_string()),
+        );
+    }
+    let re_num = regex::Regex::new(r#"window\.(\w+)\s*=\s*(-?\d+(?:\.\d+)?)\s*;"#).unwrap();
+    for caps in re_num.captures_iter(js) {
+        let name = caps[1].to_string();
+        if !out.contains_key(&name) {
+            if let Ok(n) = caps[2].parse::<i64>() {
+                out.insert(name, serde_json::Value::Number(n.into()));
+            }
+        }
+    }
+    out
+}
+
+/// Return the inner HTML of the first `<table ... id="ID">...</table>`.
+pub fn table_inner(html: &str, table_id: &str) -> String {
+    let pattern = format!(
+        r#"(?is)<table\b[^>]*id\s*=\s*["']{}["'][^>]*>(.*?)</table>"#,
+        regex::escape(table_id)
+    );
+    if let Ok(re) = regex::Regex::new(&pattern) {
+        if let Some(caps) = re.captures(html) {
+            return caps[1].to_string();
+        }
+    }
+    String::new()
+}
+
+/// Split a table's inner HTML into row fragments (`<tr ...>...</tr>`).
+pub fn table_rows(inner: &str) -> Vec<String> {
+    let re = regex::Regex::new(r"(?is)<tr\b[^>]*>(.*?)</tr>").unwrap();
+    re.captures_iter(inner)
+        .map(|c| c[1].to_string())
+        .collect()
+}
+
+/// Extract the first value of a named HTML attribute from a fragment.
+pub fn attr_value(frag: &str, name: &str) -> String {
+    let pattern = format!(r#"(?i)\b{}\s*=\s*["']([^"']*)["']"#, regex::escape(name));
+    if let Ok(re) = regex::Regex::new(&pattern) {
+        if let Some(caps) = re.captures(frag) {
+            return caps[1].to_string();
+        }
+    }
+    String::new()
+}
+
+/// Find the first `<a ... href="...">text</a>` whose href matches `href_re`,
+/// returning (full_href, inner_text).
+pub fn first_anchor_by_href(frag: &str, href_re: &str) -> Option<(String, String)> {
+    let pattern = format!(r#"(?is)<a\b[^>]*href=["']([^"']{})[^"']*["'][^>]*>(.*?)</a>"#, href_re);
+    let re = regex::Regex::new(&pattern).ok()?;
+    let caps = re.captures(frag)?;
+    let text = strip_tags_html(&caps[2]);
+    Some((caps[1].to_string(), text))
+}
+
+/// Split a table row into `<td ...>...</td>` cell fragments.
+pub fn td_cells(row: &str) -> Vec<String> {
+    let re = regex::Regex::new(r"(?is)<td\b[^>]*>(.*?)</td>").unwrap();
+    re.captures_iter(row).map(|c| c[1].to_string()).collect()
+}
+
+/// Return the inner HTML of every `<div class="...">` whose class list contains `class`.
+/// Uses a depth counter so nested divs are handled.
+pub fn div_inner_all(html: &str, class: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let cls_re = regex::Regex::new(&format!(
+        r#"(?i)\bclass\s*=\s*["'][^"']*\b{}\b[^"']*["']"#,
+        regex::escape(class)
+    ))
+    .unwrap();
+    let b = html.as_bytes();
+    let n = b.len();
+    let mut i = 0usize;
+    while i < n {
+        if i + 4 <= n && b[i..i + 4] == *b"<div" {
+            let after = if i + 4 < n { b[i + 4] } else { b'>' };
+            if after == b' ' || after == b'>' || after == b'/' {
+                let mut end = i + 4;
+                while end < n && b[end] != b'>' {
+                    end += 1;
+                }
+                if end >= n {
+                    break;
+                }
+                let open = &html[i..=end];
+                let matched = cls_re.is_match(open);
+                let mut depth = 1i32;
+                let mut j = end + 1;
+                let mut inner_end = n;
+                while j < n {
+                    if j + 4 <= n && b[j..j + 4] == *b"<div" {
+                        let a = if j + 4 < n { b[j + 4] } else { b'>' };
+                        if a == b' ' || a == b'>' || a == b'/' {
+                            depth += 1;
+                            j += 4;
+                            continue;
+                        }
+                        j += 4;
+                        continue;
+                    }
+                    if j + 6 <= n && b[j..j + 6] == *b"</div>" {
+                        depth -= 1;
+                        if depth == 0 {
+                            inner_end = j;
+                            break;
+                        }
+                        j += 6;
+                        continue;
+                    }
+                    j += 1;
+                }
+                if matched {
+                    out.push(html[end + 1..inner_end].to_string());
+                }
+                i = end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Return the inner HTML of each direct `<div>` child of `inner` (depth 1).
+pub fn child_divs(inner: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let b = inner.as_bytes();
+    let n = b.len();
+    let mut i = 0usize;
+    while i < n {
+        if i + 4 <= n && b[i..i + 4] == *b"<div" {
+            let after = if i + 4 < n { b[i + 4] } else { b'>' };
+            if after == b' ' || after == b'>' || after == b'/' {
+                let mut end = i + 4;
+                while end < n && b[end] != b'>' {
+                    end += 1;
+                }
+                if end >= n {
+                    break;
+                }
+                let mut depth = 1i32;
+                let mut j = end + 1;
+                let mut inner_end = n;
+                while j < n {
+                    if j + 4 <= n && b[j..j + 4] == *b"<div" {
+                        let a = if j + 4 < n { b[j + 4] } else { b'>' };
+                        if a == b' ' || a == b'>' || a == b'/' {
+                            depth += 1;
+                            j += 4;
+                            continue;
+                        }
+                        j += 4;
+                        continue;
+                    }
+                    if j + 6 <= n && b[j..j + 6] == *b"</div>" {
+                        depth -= 1;
+                        if depth == 0 {
+                            inner_end = j;
+                            break;
+                        }
+                        j += 6;
+                        continue;
+                    }
+                    j += 1;
+                }
+                out.push(inner[end + 1..inner_end].to_string());
+                i = end + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+/// Capture the first numeric path segment matching `/seg/(\d+)` in `href`.
+pub fn path_id(href: &str, seg: &str) -> String {
+    let pattern = format!(r"/{}/\d+", regex::escape(seg));
+    if let Ok(re) = regex::Regex::new(&pattern) {
+        if let Some(caps) = re.captures(href) {
+            if let Some(m) = caps.get(0) {
+                if let Some(num) = m.as_str().split('/').last() {
+                    return num.to_string();
+                }
+            }
+        }
+    }
+    String::new()
+}
+
+// ---------------------------------------------------------------------------
 // Per-source dispatch
 // ---------------------------------------------------------------------------
 
@@ -470,6 +842,35 @@ fn search_one(
         "soundcloud" => soundcloud::search(&a, kw, limit)?,
         "moov" => moov::search(&a, kw, limit, cred_for(creds, "moov"))?,
         "qianqian" => qianqian::search(&a, kw, limit)?,
+        "ximalaya" => ximalaya::search(&a, kw, limit)?,
+        "lizhi" => lizhi::search(&a, kw, limit)?,
+        "qingting" => qingting::search(&a, kw, limit)?,
+        "lrts" => lrts::search(&a, kw, limit)?,
+        "itunes" => itunes::search(&a, kw, limit)?,
+        "jbsou" => jbsou::search(&a, kw, limit)?,
+        "xiaobai" => xiaobai::search(&a, kw, limit)?,
+        "mp3juice" => mp3juice::search(&a, kw, limit)?,
+        "tunehub" => tunehub::search(&a, kw, limit)?,
+        "gdstudio" => gdstudio::search(&a, kw, limit)?,
+        "myfreemp3" => myfreemp3::search(&a, kw, limit)?,
+        "mitu" => mitu::search(&a, kw, limit)?,
+        "buguyy" => buguyy::search(&a, kw, limit)?,
+        "mgmp3" => mgmp3::search(&a, kw, limit)?,
+        "yinyueku" => yinyueku::search(&a, kw, limit)?,
+        "gequhai" => gequhai::search(&a, kw, limit)?,
+        "gequke" => gequke::search(&a, kw, limit)?,
+        "gequbao" => gequbao::search(&a, kw, limit)?,
+        "fangpi" => fangpi::search(&a, kw, limit)?,
+        "yinyuedao" => yinyuedao::search(&a, kw, limit)?,
+        "htqyy" => htqyy::search(&a, kw, limit)?,
+        "twot58" => twot58::search(&a, kw, limit)?,
+        "leedodo" => leedodo::search(&a, kw, limit)?,
+        "sgogo" => sgogo::search(&a, kw, limit)?,
+        "xmfwav" => xmfwav::search(&a, kw, limit)?,
+        "xiageba" => xiageba::search(&a, kw, limit)?,
+        "fivesong" => fivesong::search(&a, kw, limit)?,
+        "kkws" => kkws::search(&a, kw, limit)?,
+        "heishan" => heishan::search(&a, kw, limit)?,
         _ => return Err(format!("未知搜索源: {}", source)),
     };
     list.truncate(limit.max(1));
@@ -507,6 +908,35 @@ pub fn resolve_song_url(song: &OnlineSong, creds: &Option<serde_json::Value>) ->
         "soundcloud" => soundcloud::resolve_url(&a, song),
         "moov" => moov::resolve_url(&a, song, cred_for(creds, "moov")),
         "qianqian" => qianqian::resolve_url(&a, song, cred_for(creds, "qianqian")),
+        "ximalaya" => ximalaya::resolve_url(&a, song),
+        "lizhi" => lizhi::resolve_url(&a, song),
+        "qingting" => qingting::resolve_url(&a, song, cred_for(creds, "qingting")),
+        "lrts" => lrts::resolve_url(&a, song),
+        "itunes" => itunes::resolve_url(&a, song),
+        "jbsou" => jbsou::resolve_url(&a, song),
+        "xiaobai" => xiaobai::resolve_url(&a, song),
+        "mp3juice" => mp3juice::resolve_url(&a, song),
+        "tunehub" => tunehub::resolve_url(&a, song),
+        "gdstudio" => gdstudio::resolve_url(&a, song),
+        "myfreemp3" => myfreemp3::resolve_url(&a, song),
+        "mitu" => mitu::resolve_url(&a, song),
+        "buguyy" => buguyy::resolve_url(&a, song),
+        "mgmp3" => mgmp3::resolve_url(&a, song),
+        "yinyueku" => yinyueku::resolve_url(&a, song),
+        "gequhai" => gequhai::resolve_url(&a, song),
+        "gequke" => gequke::resolve_url(&a, song),
+        "gequbao" => gequbao::resolve_url(&a, song),
+        "fangpi" => fangpi::resolve_url(&a, song),
+        "yinyuedao" => yinyuedao::resolve_url(&a, song),
+        "htqyy" => htqyy::resolve_url(&a, song),
+        "twot58" => twot58::resolve_url(&a, song),
+        "leedodo" => leedodo::resolve_url(&a, song),
+        "sgogo" => sgogo::resolve_url(&a, song),
+        "xmfwav" => xmfwav::resolve_url(&a, song),
+        "xiageba" => xiageba::resolve_url(&a, song),
+        "fivesong" => fivesong::resolve_url(&a, song),
+        "kkws" => kkws::resolve_url(&a, song),
+        "heishan" => heishan::resolve_url(&a, song),
         other => Err(format!("未知音源: {}", other)),
     }
 }
@@ -542,6 +972,35 @@ fn source_lyric(song: &OnlineSong) -> Option<String> {
         "soundcloud" => soundcloud::lyric(&a, song),
         "moov" => moov::lyric(&a, song),
         "qianqian" => qianqian::lyric(&a, song),
+        "ximalaya" => ximalaya::lyric(&a, song),
+        "lizhi" => lizhi::lyric(&a, song),
+        "qingting" => qingting::lyric(&a, song),
+        "lrts" => lrts::lyric(&a, song),
+        "itunes" => itunes::lyric(&a, song),
+        "jbsou" => jbsou::lyric(&a, song),
+        "xiaobai" => xiaobai::lyric(&a, song),
+        "mp3juice" => mp3juice::lyric(&a, song),
+        "tunehub" => tunehub::lyric(&a, song),
+        "gdstudio" => gdstudio::lyric(&a, song),
+        "myfreemp3" => myfreemp3::lyric(&a, song),
+        "mitu" => mitu::lyric(&a, song),
+        "buguyy" => buguyy::lyric(&a, song),
+        "mgmp3" => mgmp3::lyric(&a, song),
+        "yinyueku" => yinyueku::lyric(&a, song),
+        "gequhai" => gequhai::lyric(&a, song),
+        "gequke" => gequke::lyric(&a, song),
+        "gequbao" => gequbao::lyric(&a, song),
+        "fangpi" => fangpi::lyric(&a, song),
+        "yinyuedao" => yinyuedao::lyric(&a, song),
+        "htqyy" => htqyy::lyric(&a, song),
+        "twot58" => twot58::lyric(&a, song),
+        "leedodo" => leedodo::lyric(&a, song),
+        "sgogo" => sgogo::lyric(&a, song),
+        "xmfwav" => xmfwav::lyric(&a, song),
+        "xiageba" => xiageba::lyric(&a, song),
+        "fivesong" => fivesong::lyric(&a, song),
+        "kkws" => kkws::lyric(&a, song),
+        "heishan" => heishan::lyric(&a, song),
         _ => Ok(None),
     };
     if let Ok(Some(text)) = res {
@@ -584,6 +1043,35 @@ fn source_avatar(song: &OnlineSong) -> Option<String> {
         "soundcloud" => soundcloud::avatar(&a, song),
         "moov" => moov::avatar(&a, song),
         "qianqian" => qianqian::avatar(&a, song),
+        "ximalaya" => ximalaya::avatar(&a, song),
+        "lizhi" => lizhi::avatar(&a, song),
+        "qingting" => qingting::avatar(&a, song),
+        "lrts" => lrts::avatar(&a, song),
+        "itunes" => itunes::avatar(&a, song),
+        "jbsou" => jbsou::avatar(&a, song),
+        "xiaobai" => xiaobai::avatar(&a, song),
+        "mp3juice" => mp3juice::avatar(&a, song),
+        "tunehub" => tunehub::avatar(&a, song),
+        "gdstudio" => gdstudio::avatar(&a, song),
+        "myfreemp3" => myfreemp3::avatar(&a, song),
+        "mitu" => mitu::avatar(&a, song),
+        "buguyy" => buguyy::avatar(&a, song),
+        "mgmp3" => mgmp3::avatar(&a, song),
+        "yinyueku" => yinyueku::avatar(&a, song),
+        "gequhai" => gequhai::avatar(&a, song),
+        "gequke" => gequke::avatar(&a, song),
+        "gequbao" => gequbao::avatar(&a, song),
+        "fangpi" => fangpi::avatar(&a, song),
+        "yinyuedao" => yinyuedao::avatar(&a, song),
+        "htqyy" => htqyy::avatar(&a, song),
+        "twot58" => twot58::avatar(&a, song),
+        "leedodo" => leedodo::avatar(&a, song),
+        "sgogo" => sgogo::avatar(&a, song),
+        "xmfwav" => xmfwav::avatar(&a, song),
+        "xiageba" => xiageba::avatar(&a, song),
+        "fivesong" => fivesong::avatar(&a, song),
+        "kkws" => kkws::avatar(&a, song),
+        "heishan" => heishan::avatar(&a, song),
         _ => Ok(None),
     };
     match res {
