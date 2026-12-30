@@ -45,6 +45,7 @@ const SOURCES = [
   { key: "youtube", name: "YouTube", desc: "内置签名解密 · 可播放 / 歌词" },
   { key: "spotify", name: "Spotify", desc: "目录搜索 · YouTube 音频播放" },
   { key: "moov", name: "Moov", desc: "官方搜索 · 完整播放需登录/VIP Cookie" },
+  { key: "qianqian", name: "千千音乐", desc: "官方搜索 · 免费曲目直链播放 / 会员需 access_token" },
   { key: "streetvoice", name: "StreetVoice", desc: "公开曲目可直接搜索 / HLS 播放" },
   { key: "soda", name: "Soda", desc: "暂不直接支持播放" },
   { key: "tidal", name: "TIDAL", desc: "官方搜索 · 需登录 · 音频流不可直接播放" },

@@ -16,6 +16,7 @@ log = "0.4"
 lofty = { version = "0.22", features = ["id3v2_compression_support"] }
 base64 = "0.22"
 ureq = { version = "2", features = ["json"] }
+webpki-roots = "0.26"
 quick-xml = "0.37"
 des = "0.8"
 sha1 = "0.10"

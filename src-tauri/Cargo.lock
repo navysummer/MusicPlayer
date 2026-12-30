@@ -2512,6 +2512,7 @@ dependencies = [
  "tiny_http",
  "tokio",
  "ureq",
+ "webpki-roots 0.26.11",
 ]
 
 [[package]]

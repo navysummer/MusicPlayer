@@ -76,6 +76,12 @@ export const CRED_SOURCES = [
     label: "Soda（汽水音乐）",
     hint: "Soda 播放地址需第三方解密服务，暂不支持直连。留空即可。",
   },
+  {
+    key: "qianqian",
+    label: "千千音乐",
+    login: false,
+    hint: "千千音乐免费曲目可直接播放；会员/付费曲目需登录 music.91q.com 后复制 access_token 粘贴到下方（可填 \"access_token xxx\" 或含 access_token=xxx 的 Cookie 串）。",
+  },
 ];
 
 export function loadCreds() {

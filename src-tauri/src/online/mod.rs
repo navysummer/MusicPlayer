@@ -16,6 +16,7 @@ mod migu;
 mod moov;
 mod netease;
 mod opengameart;
+mod qianqian;
 mod qobuz;
 mod qq;
 mod soda;
@@ -468,6 +469,7 @@ fn search_one(
         "qobuz" => qobuz::search(&a, kw, limit)?,
         "soundcloud" => soundcloud::search(&a, kw, limit)?,
         "moov" => moov::search(&a, kw, limit, cred_for(creds, "moov"))?,
+        "qianqian" => qianqian::search(&a, kw, limit)?,
         _ => return Err(format!("未知搜索源: {}", source)),
     };
     list.truncate(limit.max(1));
@@ -504,6 +506,7 @@ pub fn resolve_song_url(song: &OnlineSong, creds: &Option<serde_json::Value>) ->
         "qobuz" => qobuz::resolve_url(&a, song, cred_for(creds, "qobuz")),
         "soundcloud" => soundcloud::resolve_url(&a, song),
         "moov" => moov::resolve_url(&a, song, cred_for(creds, "moov")),
+        "qianqian" => qianqian::resolve_url(&a, song, cred_for(creds, "qianqian")),
         other => Err(format!("未知音源: {}", other)),
     }
 }
@@ -538,6 +541,7 @@ fn source_lyric(song: &OnlineSong) -> Option<String> {
         "qobuz" => qobuz::lyric(&a, song),
         "soundcloud" => soundcloud::lyric(&a, song),
         "moov" => moov::lyric(&a, song),
+        "qianqian" => qianqian::lyric(&a, song),
         _ => Ok(None),
     };
     if let Ok(Some(text)) = res {
@@ -579,6 +583,7 @@ fn source_avatar(song: &OnlineSong) -> Option<String> {
         "qobuz" => qobuz::avatar(&a, song),
         "soundcloud" => soundcloud::avatar(&a, song),
         "moov" => moov::avatar(&a, song),
+        "qianqian" => qianqian::avatar(&a, song),
         _ => Ok(None),
     };
     match res {
