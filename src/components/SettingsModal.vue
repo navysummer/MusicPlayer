@@ -2,7 +2,7 @@
 import { ref, onMounted, watch, nextTick } from "vue";
 import { invoke } from "@tauri-apps/api/core";
 import { getVersion } from "@tauri-apps/api/app";
-import { CRED_SOURCES, loadCreds, saveCreds } from "../creds.js";
+import { CRED_SOURCES, loadCreds, saveCreds, loginForSource } from "../creds.js";
 
 const popupBusy = ref({});
 const popupErr = ref("");
@@ -73,7 +73,7 @@ async function popupLogin(key) {
   popupBusy.value = { ...popupBusy.value, [key]: true };
   popupErr.value = "";
   try {
-    const cookie = await invoke("online_login_window", { source: key });
+    const cookie = await loginForSource(key);
     if (!cookie) throw new Error("未获取到登录凭据");
     creds.value[key] = cookie;
     saveCredsNow();

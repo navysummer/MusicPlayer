@@ -8,13 +8,13 @@ import AccountModal from "./components/AccountModal.vue";
 import SearchModal from "./components/SearchModal.vue";
 import MvModal from "./components/MvModal.vue";
 import Toast from "./components/Toast.vue";
-import { credsFor, loadCreds, saveCreds, POPUP_LOGIN_SOURCES } from "./creds.js";
+import { credsFor, loadCreds, saveCreds, POPUP_LOGIN_SOURCES, loginForSource } from "./creds.js";
 
 // Sources that can unlock full playback of paid / VIP tracks with a login
 // credential. When such a source returns only a trial clip (or a login
 // required error), the player prompts the user to log in instead of playing
 // the short preview.
-const LOGIN_SOURCES = ["netease", "qq", "kugou", "jamendo"];
+const LOGIN_SOURCES = ["netease", "qq", "kugou", "apple", "jamendo"];
 
 function loginCapable(source) {
   return LOGIN_SOURCES.includes(source);
@@ -391,7 +391,7 @@ async function loginViaPopup(song) {
   loadingVisible.value = false;
   toast("请在打开的登录窗口中完成登录…", false);
   try {
-    const cookie = await invoke("online_login_window", { source: song.source });
+    const cookie = await loginForSource(song.source);
     if (!cookie) throw new Error("未获取到登录凭据");
     const all = loadCreds();
     all[song.source] = cookie;

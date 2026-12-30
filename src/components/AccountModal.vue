@@ -5,8 +5,10 @@ import {
   CRED_SOURCES,
   ACCOUNT_SOURCES,
   POPUP_LOGIN_SOURCES,
+  DEVICE_LOGIN_SOURCES,
   loadCreds,
   saveCreds,
+  loginForSource,
 } from "../creds.js";
 
 const ACCOUNT_KEY = "qinyun.source.accounts";
@@ -91,7 +93,7 @@ async function login(key) {
   err.value = "";
   msg.value = "";
   try {
-    const cookie = await invoke("online_login_window", { source: key });
+    const cookie = await loginForSource(key);
     if (!cookie) throw new Error("未获取到登录凭据");
     creds.value = { ...creds.value, [key]: cookie };
     saveCreds(creds.value);
@@ -128,6 +130,8 @@ async function logout(key) {
   msg.value = "已退出登录。";
   emit("changed", { ...creds.value });
   // 2) 尽力清理该音源在 webview 中的站点 Cookie（带超时，不阻塞界面）。
+  //    设备码 OAuth 登录的音源（tidal）无站点 Cookie 需清理，跳过。
+  if (DEVICE_LOGIN_SOURCES.includes(key)) return;
   try {
     await Promise.race([
       invoke("online_logout", { source: key }),

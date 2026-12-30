@@ -39,7 +39,7 @@ const SOURCES = [
   { key: "opengameart", name: "OpenGameArt", desc: "游戏音乐 · 可播放 / 下载" },
   { key: "joox", name: "Joox", desc: "可播放 / 下载 / 歌词" },
   { key: "suno", name: "Suno", desc: "需登录凭证" },
-  { key: "apple", name: "Apple Music", desc: "需配置 Apple 凭据" },
+  { key: "apple", name: "Apple Music", desc: "官方搜索 · 登录后完整播放 / 否则预览" },
   { key: "qobuz", name: "Qobuz", desc: "需配置 Qobuz 凭据" },
   { key: "soundcloud", name: "SoundCloud", desc: "需配置 SoundCloud 凭据" },
   { key: "youtube", name: "YouTube", desc: "内置签名解密 · 可播放 / 歌词" },
@@ -47,7 +47,7 @@ const SOURCES = [
   { key: "moov", name: "Moov", desc: "需配置 Moov 凭据" },
   { key: "streetvoice", name: "StreetVoice", desc: "公开曲目可直接搜索 / HLS 播放" },
   { key: "soda", name: "Soda", desc: "暂不直接支持播放" },
-  { key: "tidal", name: "TIDAL", desc: "需配置 TIDAL 凭据" },
+  { key: "tidal", name: "TIDAL", desc: "官方搜索 · 需登录 · 音频流不可直接播放" },
 ];
 
 const DEFAULT_SOURCES = ["netease", "kuwo", "migu"];

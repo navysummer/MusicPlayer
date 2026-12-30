@@ -241,6 +241,7 @@ pub fn run() {
             online::login_window::online_login_window,
             online::login_window::online_logout,
             online::login_window::online_account,
+            online::tidal::tidal_device_login,
             online::remote_stream_url,
             online::online_lyric,
             online::online_artist_avatar,

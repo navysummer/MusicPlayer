@@ -47,6 +47,14 @@ impl LoginSpec {
                 key_groups: &[&["KugooID", "userid"], &["t", "token"]],
                 title: "酷狗音乐登录",
             }),
+            // Apple Music web 登录后会在 .music.apple.com 上设置 media-user-token
+            //（媒体用户 token，用于解锁完整曲目的 HLS 播放）。
+            "apple" => Some(LoginSpec {
+                login_url: "https://music.apple.com/",
+                cookie_url: "https://music.apple.com/",
+                key_groups: &[&["media-user-token"]],
+                title: "Apple Music 登录",
+            }),
             _ => None,
         }
     }
@@ -163,6 +171,7 @@ fn domain_suffix(source: &str) -> Option<&'static str> {
         "netease" => Some("163.com"),
         "qq" => Some("qq.com"),
         "kugou" => Some("kugou.com"),
+        "apple" => Some("apple.com"),
         _ => None,
     }
 }
@@ -336,6 +345,21 @@ fn account_label(source: &str, cred: &str) -> Result<String, String> {
                 "酷狗用户".to_string()
             } else {
                 format!("酷狗用户 {}", uid)
+            }
+        }
+        "apple" => {
+            if get(&["media-user-token"]).is_empty() {
+                "Apple Music 未登录".to_string()
+            } else {
+                "Apple Music 用户".to_string()
+            }
+        }
+        "tidal" => {
+            let uid = get(&["userId"]);
+            if uid.is_empty() {
+                "TIDAL 用户".to_string()
+            } else {
+                format!("TIDAL 用户 {}", uid)
             }
         }
         _ => "已登录".to_string(),
