@@ -9,6 +9,29 @@ use serde_json::Value;
 
 const REF: &str = "https://music.douyin.com/qishui/";
 
+/// 从分享页 HTML 中提取 `_ROUTER_DATA = {...};` 的 JSON 对象。
+/// 用花括号配对而非 `find('{')`/`rfind('}')`，避免命中文档中其它脚本/CSS 的花括号。
+fn extract_router_data(text: &str) -> Option<&str> {
+    let marker = text.find("_ROUTER_DATA")?;
+    let rest = &text[marker..];
+    let start = rest.find('{')?;
+    let bytes = rest.as_bytes();
+    let mut depth = 0usize;
+    for i in start..bytes.len() {
+        match bytes[i] {
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(&rest[start..=i]);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 fn song_from_track(v: &Value) -> Option<OnlineSong> {
     let track = v.pointer("/entity/track")?;
     let id = track.get("id").and_then(|x| x.as_str()).unwrap_or("");
@@ -142,11 +165,7 @@ pub fn resolve_url(a: &ureq::Agent, song: &OnlineSong) -> Result<DirectUrl, Stri
     // 非 VIP 试听路径：解析分享页 _ROUTER_DATA 中的 audition_url。
     let url = format!("https://music.douyin.com/qishui/share/track?track_id={}", song.id);
     let text = fetch_text(a, &url, &[("User-Agent", UA)]).map_err(|e| format!("Soda 解析失败: {}", e))?;
-    let json_text = if let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) {
-        &text[start..=end]
-    } else {
-        return Err("Soda 页面未返回有效数据".to_string());
-    };
+    let json_text = extract_router_data(&text).ok_or_else(|| "Soda 页面未返回有效数据".to_string())?;
     let v: Value = serde_json::from_str(json_text).map_err(|e| format!("Soda 数据解析失败: {}", e))?;
     let audition = v
         .pointer("/loaderData/track_page/audioWithLyricsOption/url")
@@ -166,8 +185,58 @@ pub fn resolve_url(a: &ureq::Agent, song: &OnlineSong) -> Result<DirectUrl, Stri
     })
 }
 
-pub fn lyric(_a: &ureq::Agent, _song: &OnlineSong) -> Result<Option<String>, String> {
-    Ok(None)
+pub fn lyric(a: &ureq::Agent, song: &OnlineSong) -> Result<Option<String>, String> {
+    // 解析分享页 _ROUTER_DATA 中的定时歌词（audioWithLyricsOption.lyrics.sentences）。
+    let url = format!("https://music.douyin.com/qishui/share/track?track_id={}", song.id);
+    let text = match fetch_text(a, &url, &[("User-Agent", UA)]) {
+        Ok(t) => t,
+        Err(_) => return Ok(None),
+    };
+    let json_text = match extract_router_data(&text) {
+        Some(j) => j,
+        None => return Ok(None),
+    };
+    let v: Value = match serde_json::from_str(json_text) {
+        Ok(v) => v,
+        Err(_) => return Ok(None),
+    };
+    let sentences = v
+        .pointer("/loaderData/track_page/audioWithLyricsOption/lyrics/sentences")
+        .and_then(|x| x.as_array())
+        .cloned()
+        .unwrap_or_default();
+    if sentences.is_empty() {
+        return Ok(None);
+    }
+    let mut lrc = String::new();
+    for s in &sentences {
+        let start_ms = s
+            .get("startMs")
+            .and_then(|x| x.as_str().and_then(|t| t.parse::<i64>().ok()).or_else(|| x.as_i64()))
+            .unwrap_or(0);
+        let words: String = s
+            .get("words")
+            .and_then(|x| x.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|w| w.get("text").and_then(|t| t.as_str()))
+                    .collect::<Vec<_>>()
+                    .join("")
+            })
+            .unwrap_or_default();
+        if words.is_empty() {
+            continue;
+        }
+        let m = (start_ms / 60000).max(0);
+        let sec = (start_ms % 60000) / 1000;
+        let ms = start_ms % 1000;
+        lrc.push_str(&format!("[{:02}:{:02}.{:03}] {}\n", m, sec, ms, words));
+    }
+    if lrc.trim().is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(lrc))
+    }
 }
 
 pub fn avatar(_a: &ureq::Agent, song: &OnlineSong) -> Result<Option<String>, String> {
@@ -175,5 +244,64 @@ pub fn avatar(_a: &ureq::Agent, song: &OnlineSong) -> Result<Option<String>, Str
         Ok(None)
     } else {
         Ok(Some(song.cover.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_timed_lyrics() {
+        let v = serde_json::json!({
+            "loaderData": { "track_page": { "audioWithLyricsOption": { "lyrics": { "sentences": [
+                { "startMs": "0", "words": [ { "text": "让我" } ] },
+                { "startMs": "1000", "words": [ { "text": "掉" }, { "text": "下眼泪" } ] }
+            ] } } } }
+        });
+        let sentences = v
+            .pointer("/loaderData/track_page/audioWithLyricsOption/lyrics/sentences")
+            .and_then(|x| x.as_array())
+            .cloned()
+            .unwrap_or_default();
+        assert_eq!(sentences.len(), 2);
+    }
+
+    #[test]
+    #[ignore]
+    fn soda_live_search() {
+        let a = super::super::agent(10, 20);
+        let list = search(&a, "成都", 5).expect("soda search");
+        assert!(!list.is_empty());
+        println!(
+            "soda live: {} items, first = {} - {} (id={})",
+            list.len(),
+            list[0].title,
+            list[0].artist,
+            list[0].id
+        );
+    }
+
+    #[test]
+    #[ignore]
+    fn soda_live_resolve() {
+        let a = super::super::agent(10, 20);
+        // search 接口在此环境被风控（空响应体），用真实 track_id 直测分享页解析。
+        let mut song = OnlineSong::new("soda", "7079108541549643812", "小半");
+        song.artist = "陈粒".to_string();
+        let d = resolve_url(&a, &song).expect("resolve soda url");
+        println!(
+            "soda resolve: url={}... ext={} referer={} quality={}",
+            &d.url.chars().take(60).collect::<String>(),
+            d.ext,
+            d.referer,
+            d.quality
+        );
+        assert!(d.url.starts_with("http"));
+        assert_eq!(d.preview, true);
+        // 歌词也应可解析
+        let lrc = lyric(&a, &song).expect("soda lyric");
+        assert!(lrc.is_some(), "expected lrc");
+        println!("soda lyric lines: {}", lrc.unwrap().lines().count());
     }
 }

@@ -3,7 +3,6 @@ mod apple;
 mod bilibili;
 mod bodian;
 mod ccmixter;
-mod credentials;
 mod deezer;
 mod fivesing;
 mod fma;
@@ -14,10 +13,13 @@ mod joox;
 mod kugou;
 mod kuwo;
 mod migu;
+mod moov;
 mod netease;
 mod opengameart;
+mod qobuz;
 mod qq;
 mod soda;
+mod soundcloud;
 mod spotify;
 mod streetvoice;
 mod suno;
@@ -463,9 +465,9 @@ fn search_one(
         "spotify" => spotify::search(&a, kw, limit)?,
         "apple" => apple::search(&a, kw, limit)?,
         "tidal" => tidal::search(&a, kw, limit, cred_for(creds, "tidal"))?,
-        "qobuz" | "soundcloud" | "moov" => {
-            credentials::search(source)?
-        }
+        "qobuz" => qobuz::search(&a, kw, limit)?,
+        "soundcloud" => soundcloud::search(&a, kw, limit)?,
+        "moov" => moov::search(&a, kw, limit, cred_for(creds, "moov"))?,
         _ => return Err(format!("未知搜索源: {}", source)),
     };
     list.truncate(limit.max(1));
@@ -499,9 +501,9 @@ pub fn resolve_song_url(song: &OnlineSong, creds: &Option<serde_json::Value>) ->
         "spotify" => spotify::resolve_url(&a, song),
         "apple" => apple::resolve_url(&a, song, cred_for(creds, "apple")),
         "tidal" => tidal::resolve_url(&a, song, cred_for(creds, "tidal")),
-        "qobuz" | "soundcloud" | "moov" => {
-            credentials::resolve_url(song.source.as_str())
-        }
+        "qobuz" => qobuz::resolve_url(&a, song, cred_for(creds, "qobuz")),
+        "soundcloud" => soundcloud::resolve_url(&a, song),
+        "moov" => moov::resolve_url(&a, song, cred_for(creds, "moov")),
         other => Err(format!("未知音源: {}", other)),
     }
 }
@@ -533,9 +535,9 @@ fn source_lyric(song: &OnlineSong) -> Option<String> {
         "spotify" => spotify::lyric(&a, song),
         "apple" => apple::lyric(&a, song),
         "tidal" => tidal::lyric(&a, song),
-        "qobuz" | "soundcloud" | "moov" => {
-            credentials::lyric(song.source.as_str())
-        }
+        "qobuz" => qobuz::lyric(&a, song),
+        "soundcloud" => soundcloud::lyric(&a, song),
+        "moov" => moov::lyric(&a, song),
         _ => Ok(None),
     };
     if let Ok(Some(text)) = res {
@@ -574,9 +576,9 @@ fn source_avatar(song: &OnlineSong) -> Option<String> {
         "spotify" => spotify::avatar(&a, song),
         "apple" => apple::avatar(&a, song),
         "tidal" => tidal::avatar(&a, song),
-        "qobuz" | "soundcloud" | "moov" => {
-            credentials::avatar(song.source.as_str())
-        }
+        "qobuz" => qobuz::avatar(&a, song),
+        "soundcloud" => soundcloud::avatar(&a, song),
+        "moov" => moov::avatar(&a, song),
         _ => Ok(None),
     };
     match res {

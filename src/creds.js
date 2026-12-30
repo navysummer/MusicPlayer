@@ -66,6 +66,12 @@ export const CRED_SOURCES = [
     hint: "YouTube 已内置签名解密（sig / n-token），可直接搜索与播放，无需凭据。留空即可。",
   },
   {
+    key: "moov",
+    label: "Moov",
+    login: false,
+    hint: "Moov 完整曲目播放需登录/VIP Cookie：登录 moov.hk 后把该站点的 Cookie 字符串粘贴到下方（含 MOOVUUID）。未配置时仅支持搜索。",
+  },
+  {
     key: "soda",
     label: "Soda（汽水音乐）",
     hint: "Soda 播放地址需第三方解密服务，暂不支持直连。留空即可。",
