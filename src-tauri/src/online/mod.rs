@@ -37,7 +37,7 @@ use tauri::Emitter;
 
 pub const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-pub const SOURCES: [&str; 27] = ["netease", "kuwo", "migu", "qq", "kugou", "bilibili", "audius", "ccmixter", "deezer", "wikimediacommons", "bodian", "fivesing", "jiosaavn", "jamendo", "fma", "opengameart", "joox", "suno", "apple", "qobuz", "soundcloud", "youtube", "spotify", "moov", "streetvoice", "soda", "tidal"];
+pub const SOURCES: [&str; 28] = ["netease", "kuwo", "migu", "qq", "kugou", "bilibili", "audius", "ccmixter", "deezer", "wikimediacommons", "bodian", "fivesing", "jiosaavn", "jamendo", "fma", "opengameart", "joox", "suno", "apple", "qobuz", "qianqian", "soundcloud", "youtube", "spotify", "moov", "streetvoice", "soda", "tidal"];
 
 // ---------------------------------------------------------------------------
 // Data types
