@@ -43,7 +43,7 @@ const SOURCES = [
   { key: "qobuz", name: "Qobuz", desc: "需配置 Qobuz 凭据" },
   { key: "soundcloud", name: "SoundCloud", desc: "需配置 SoundCloud 凭据" },
   { key: "youtube", name: "YouTube", desc: "内置签名解密 · 可播放 / 歌词" },
-  { key: "spotify", name: "Spotify", desc: "需配置 Spotify 凭据" },
+  { key: "spotify", name: "Spotify", desc: "目录搜索 · YouTube 音频播放" },
   { key: "moov", name: "Moov", desc: "需配置 Moov 凭据" },
   { key: "streetvoice", name: "StreetVoice", desc: "公开曲目可直接搜索 / HLS 播放" },
   { key: "soda", name: "Soda", desc: "暂不直接支持播放" },

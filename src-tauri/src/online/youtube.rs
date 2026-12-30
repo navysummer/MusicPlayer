@@ -9,6 +9,7 @@
 
 use super::{DirectUrl, OnlineSong};
 use innertube_rs::models::format::{FormatFilter, FormatType, QualityPreference};
+use innertube_rs::models::search::SearchResultItem;
 use innertube_rs::{Innertube, MusicSearchFilter};
 use std::sync::OnceLock;
 
@@ -66,32 +67,68 @@ pub fn search(_a: &ureq::Agent, keyword: &str, limit: usize) -> Result<Vec<Onlin
         return Ok(vec![]);
     }
     let limit = limit.max(1);
+    let kw_clone = kw.clone();
     let songs = tauri::async_runtime::block_on(async move {
         let yt = get_yt().await?;
         let res = yt
-            .search_music(&kw, Some(MusicSearchFilter::Songs))
+            .search_music(&kw_clone, Some(MusicSearchFilter::Songs))
             .await
             .map_err(|e| format!("YouTube Music 搜索失败: {}", e))?;
         Ok::<_, String>(res.songs)
     })?;
 
+    if !songs.is_empty() {
+        let mut out: Vec<OnlineSong> = Vec::new();
+        for s in songs.into_iter().take(limit) {
+            let mut item = OnlineSong::new("youtube", s.video_id, s.title);
+            let artists: Vec<String> = s.artists.iter().map(|x| x.name.clone()).collect();
+            item.artist = artists.join(", ");
+            if let Some(album) = &s.album {
+                item.album = album.title.clone();
+            }
+            if let Some(ms) = s.duration_ms {
+                item.duration = ms / 1000;
+            } else if let Some(d) = &s.duration {
+                item.duration = parse_hms(d);
+            }
+            if let Some(t) = &s.thumbnail {
+                item.cover = t.clone();
+            }
+            out.push(item);
+        }
+        return Ok(out);
+    }
+
+    // YouTube Music（WEB_REMIX）偶发被风控，返回 "No results"（messageRenderer）
+    // 而非 musicShelfRenderer。此时回退到普通 YouTube 搜索（www.youtube.com），
+    // 它走的是另一套客户端（WEB），通常不受影响，从而保证搜索/解析可用。
+    search_plain(&kw, limit)
+}
+
+/// 普通 YouTube 搜索（非 Music 客户端）：作为 YouTube Music 被风控时的回退。
+/// 只取 `Video` 类型结果，转成与音乐搜索一致的 `OnlineSong`。
+fn search_plain(keyword: &str, limit: usize) -> Result<Vec<OnlineSong>, String> {
+    let limit = limit.max(1);
+    let results = tauri::async_runtime::block_on(async move {
+        let yt = get_yt().await?;
+        yt.search(keyword, None)
+            .await
+            .map_err(|e| format!("YouTube 搜索失败: {}", e))
+    })?;
+
     let mut out: Vec<OnlineSong> = Vec::new();
-    for s in songs.into_iter().take(limit) {
-        let mut item = OnlineSong::new("youtube", s.video_id, s.title);
-        let artists: Vec<String> = s.artists.iter().map(|x| x.name.clone()).collect();
-        item.artist = artists.join(", ");
-        if let Some(album) = &s.album {
-            item.album = album.title.clone();
+    for item in results.items.into_iter().take(limit) {
+        if let SearchResultItem::Video(v) = item {
+            let mut song = OnlineSong::new("youtube", v.video_id, v.title);
+            song.artist = v.author;
+            if let Some(d) = &v.duration {
+                song.duration = parse_hms(d);
+            }
+            if let Some(t) = v.thumbnails.first() {
+                song.cover = t.url.clone();
+            }
+            out.push(song);
         }
-        if let Some(ms) = s.duration_ms {
-            item.duration = ms / 1000;
-        } else if let Some(d) = &s.duration {
-            item.duration = parse_hms(d);
-        }
-        if let Some(t) = &s.thumbnail {
-            item.cover = t.clone();
-        }
-        out.push(item);
     }
     Ok(out)
 }

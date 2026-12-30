@@ -17,6 +17,7 @@ mod netease;
 mod opengameart;
 mod qq;
 mod soda;
+mod spotify;
 mod streetvoice;
 mod suno;
 mod wikimediacommons;
@@ -457,7 +458,8 @@ fn search_one(
         "soda" => soda::search(&a, kw, limit)?,
         "youtube" => youtube::search(&a, kw, limit)?,
         "streetvoice" => streetvoice::search(&a, kw, limit)?,
-        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "tidal" => {
+        "spotify" => spotify::search(&a, kw, limit)?,
+        "apple" | "qobuz" | "soundcloud" | "moov" | "tidal" => {
             credentials::search(source)?
         }
         _ => return Err(format!("未知搜索源: {}", source)),
@@ -490,7 +492,8 @@ pub fn resolve_song_url(song: &OnlineSong, creds: &Option<serde_json::Value>) ->
         "soda" => soda::resolve_url(&a, song),
         "youtube" => youtube::resolve_url(&a, song),
         "streetvoice" => streetvoice::resolve_url(&a, song),
-        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "tidal" => {
+        "spotify" => spotify::resolve_url(&a, song),
+        "apple" | "qobuz" | "soundcloud" | "moov" | "tidal" => {
             credentials::resolve_url(song.source.as_str())
         }
         other => Err(format!("未知音源: {}", other)),
@@ -521,7 +524,8 @@ fn source_lyric(song: &OnlineSong) -> Option<String> {
         "soda" => soda::lyric(&a, song),
         "youtube" => youtube::lyric(&a, song),
         "streetvoice" => streetvoice::lyric(&a, song),
-        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "tidal" => {
+        "spotify" => spotify::lyric(&a, song),
+        "apple" | "qobuz" | "soundcloud" | "moov" | "tidal" => {
             credentials::lyric(song.source.as_str())
         }
         _ => Ok(None),
@@ -559,7 +563,8 @@ fn source_avatar(song: &OnlineSong) -> Option<String> {
         "soda" => soda::avatar(&a, song),
         "youtube" => youtube::avatar(&a, song),
         "streetvoice" => streetvoice::avatar(&a, song),
-        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "tidal" => {
+        "spotify" => spotify::avatar(&a, song),
+        "apple" | "qobuz" | "soundcloud" | "moov" | "tidal" => {
             credentials::avatar(song.source.as_str())
         }
         _ => Ok(None),
