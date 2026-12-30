@@ -26,7 +26,6 @@ const SOURCES = [
   { key: "migu", name: "咪咕", desc: "可播放 / 下载 / 歌词" },
   { key: "qq", name: "QQ音乐", desc: "登录凭据可解锁播放 · 搜索 / 歌词" },
   { key: "kugou", name: "酷狗", desc: "登录凭据可解锁播放 · 搜索 / 歌词" },
-  { key: "qianqian", name: "千千", desc: "登录凭据可解锁播放 · 搜索 / 歌词" },
   { key: "bilibili", name: "哔哩哔哩", desc: "视频音轨 · 可播放 / 观赏" },
   { key: "audius", name: "Audius", desc: "去中心化 · 可播放 / 下载" },
   { key: "ccmixter", name: "ccMixter", desc: "开放授权 · 可播放 / 下载" },
@@ -46,7 +45,7 @@ const SOURCES = [
   { key: "youtube", name: "YouTube", desc: "内置签名解密 · 可播放 / 歌词" },
   { key: "spotify", name: "Spotify", desc: "需配置 Spotify 凭据" },
   { key: "moov", name: "Moov", desc: "需配置 Moov 凭据" },
-  { key: "streetvoice", name: "StreetVoice", desc: "需配置 StreetVoice 凭据" },
+  { key: "streetvoice", name: "StreetVoice", desc: "公开曲目可直接搜索 / HLS 播放" },
   { key: "soda", name: "Soda", desc: "暂不直接支持播放" },
   { key: "tidal", name: "TIDAL", desc: "需配置 TIDAL 凭据" },
 ];

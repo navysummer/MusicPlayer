@@ -4,10 +4,27 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import UrlModal from "./components/UrlModal.vue";
 import SettingsModal from "./components/SettingsModal.vue";
+import AccountModal from "./components/AccountModal.vue";
 import SearchModal from "./components/SearchModal.vue";
 import MvModal from "./components/MvModal.vue";
 import Toast from "./components/Toast.vue";
-import { credsFor } from "./creds.js";
+import { credsFor, loadCreds, saveCreds, POPUP_LOGIN_SOURCES } from "./creds.js";
+
+// Sources that can unlock full playback of paid / VIP tracks with a login
+// credential. When such a source returns only a trial clip (or a login
+// required error), the player prompts the user to log in instead of playing
+// the short preview.
+const LOGIN_SOURCES = ["netease", "qq", "kugou", "jamendo"];
+
+function loginCapable(source) {
+  return LOGIN_SOURCES.includes(source);
+}
+
+// Detect resolve errors that are really a "please log in" signal.
+function loginErrorNeeded(err) {
+  const s = typeof err === "string" ? err : String(err);
+  return /登录|未登录|Cookie|凭据|会员|付费|收费|版权|VIP/i.test(s);
+}
 
 const audioEl = ref(null);
 const seekEl = ref(null);
@@ -21,7 +38,12 @@ const loadingVisible = ref(false);
 const loadingText = ref("正在解析音频…");
 
 const urlModalOpen = ref(false);
+const accountOpen = ref(false);
 const settingsOpen = ref(false);
+const settingsTab = ref("about");
+const settingsFocusSource = ref("");
+const pendingLoginSong = ref(null);
+const popupLoginBusy = ref(false);
 const searchOpen = ref(false);
 const mvOpen = ref(false);
 const mvLoading = ref(false);
@@ -54,6 +76,10 @@ const playMode = ref("loop");
 const volume = ref(80);
 const currentTime = ref(0);
 const duration = ref(0);
+// Whether the short-stream ("试听片段") toast was already shown for the
+// current track, so it only fires once per track even when both the backend
+// preview flag and the duration reconciliation detect a trial clip.
+let previewToasted = false;
 
 const state = reactive({
   metadata: null,
@@ -120,7 +146,6 @@ const SOURCE_LABELS = {
   migu: "咪咕",
   qq: "QQ音乐",
   kugou: "酷狗",
-  qianqian: "千千",
   bilibili: "哔哩哔哩",
 };
 
@@ -263,8 +288,9 @@ function resetOnlineExtras() {
   state.onlineSong = null;
 }
 
-async function playOnlineSong(song) {
+async function playOnlineSong(song, isRetry = false) {
   const token = ++extrasToken;
+  previewToasted = false;
   state.onlineSong = song;
   state.metadata = toMetadata(song);
   state.streamUrl = null;
@@ -283,19 +309,37 @@ async function playOnlineSong(song) {
   try {
     const res = await invoke("online_song_url", { song, credentials: credsFor() });
     if (token !== extrasToken) return;
+    // A login-capable source only served a trial clip: prompt the user to log
+    // in so the full track can play, instead of auto-playing the preview. On a
+    // retry after saving credentials the clip plays with a toast instead of
+    // re-prompting, so an account that still can't unlock the track doesn't
+    // trap the user in the login modal.
+    if (res.preview && loginCapable(song.source) && !isRetry) {
+      loadingVisible.value = false;
+      promptLogin(song);
+      return;
+    }
     state.streamUrl = res.url;
     audioEl.value.src = res.url;
     audioEl.value.volume = volume.value / 100;
     audioEl.value.play().catch(() => {});
     loadingVisible.value = false;
-    if (res.preview) {
+    if (res.preview && !previewToasted) {
+      previewToasted = true;
       toast("此曲目仅能试听片段，建议切换其他搜索源", true);
     }
   } catch (err) {
     if (token !== extrasToken) return;
     loadingVisible.value = false;
     emptyVisible.value = false;
-    toast(typeof err === "string" ? err : String(err), true);
+    const msg = typeof err === "string" ? err : String(err);
+    // A login-capable source that needs credentials reports it in the error;
+    // prompt the user to log in rather than just showing the message.
+    if (loginCapable(song.source) && loginErrorNeeded(msg) && !isRetry) {
+      promptLogin(song);
+      return;
+    }
+    toast(msg, true);
     return;
   }
 
@@ -323,6 +367,83 @@ async function playOnlineSong(song) {
   }
 }
 
+// Ask the user to log in for the given song's source. For sources that support
+// popup login (netease / qq / kugou), open the official login page in
+// a popup window; after the user logs in there, the captured Cookie is saved and
+// playback retried automatically. For the rest (jamendo's client_id is an API
+// key, not a login Cookie) fall back to the manual 音源凭据 tab.
+async function promptLogin(song) {
+  if (POPUP_LOGIN_SOURCES.includes(song.source)) {
+    await loginViaPopup(song);
+    return;
+  }
+  pendingLoginSong.value = song;
+  settingsFocusSource.value = song.source;
+  settingsTab.value = "creds";
+  settingsOpen.value = true;
+}
+
+// Open the official login page in a popup webview, wait for the captured
+// Cookie, save it, then retry playing the pending song.
+async function loginViaPopup(song) {
+  if (popupLoginBusy.value) return;
+  popupLoginBusy.value = true;
+  loadingVisible.value = false;
+  toast("请在打开的登录窗口中完成登录…", false);
+  try {
+    const cookie = await invoke("online_login_window", { source: song.source });
+    if (!cookie) throw new Error("未获取到登录凭据");
+    const all = loadCreds();
+    all[song.source] = cookie;
+    saveCreds(all);
+    toast("登录成功，凭据已保存，正在重新播放…", false);
+    playOnlineSong(song, true);
+  } catch (err) {
+    const msg = typeof err === "string" ? err : String(err);
+    if (/取消/.test(msg)) {
+      toast("已取消登录", false);
+    } else {
+      toast(msg, true);
+    }
+  } finally {
+    popupLoginBusy.value = false;
+  }
+}
+
+// After credentials are saved, retry playing the track that was waiting.
+function onCredsSaved() {
+  const song = pendingLoginSong.value;
+  if (song) {
+    pendingLoginSong.value = null;
+    playOnlineSong(song, true);
+  }
+}
+
+function onSettingsClose() {
+  settingsOpen.value = false;
+  pendingLoginSong.value = null;
+  settingsTab.value = "about";
+  settingsFocusSource.value = "";
+}
+
+// Open the settings modal normally (关于 tab), clearing any pending login.
+function openSettings() {
+  pendingLoginSong.value = null;
+  settingsTab.value = "about";
+  settingsFocusSource.value = "";
+  settingsOpen.value = true;
+}
+
+// From the account modal, jump to the settings 音源凭据 tab focused on a
+// source that needs manual configuration (e.g. Jamendo client_id).
+function openManualCreds(source) {
+  accountOpen.value = false;
+  pendingLoginSong.value = null;
+  settingsTab.value = "creds";
+  settingsFocusSource.value = source;
+  settingsOpen.value = true;
+}
+
 async function openLyricPreview(song) {
   lyricPreviewOpen.value = true;
   lyricPreviewLoading.value = true;
@@ -340,6 +461,7 @@ async function openLyricPreview(song) {
 }
 
 async function openMv(song) {
+  searchOpen.value = false;
   mvOpen.value = true;
   mvLoading.value = true;
   mvInfo.value = null;
@@ -633,10 +755,31 @@ function cyclePlayMode() {
 }
 
 // ---------- Audio events ----------
+// When the actual stream is markedly shorter than the search metadata, the
+// source only served a trial clip (e.g. a 30s clip of a 5-minute VIP track).
+// Sync the displayed duration so the player bar and the playlist row agree
+// instead of showing 0:30 next to 5:28, and explain it with a toast.
+function reconcileStreamDuration(actual) {
+  if (!actual || !isFinite(actual) || actual === Infinity) return;
+  const meta = state.metadata;
+  if (!meta || !meta.duration || meta.duration <= 0) return;
+  if (actual < meta.duration * 0.6) {
+    meta.duration = actual;
+    const item = playlist.value[currentIndex.value];
+    if (item && item.metadata) item.metadata.duration = actual;
+    if (!previewToasted) {
+      previewToasted = true;
+      toast("此曲目仅能试听片段，建议切换其他搜索源", true);
+    }
+  }
+}
+
 function onLoadedMetadata() {
   loadingVisible.value = false;
   emptyVisible.value = false;
-  duration.value = audioEl.value.duration || 0;
+  const actual = audioEl.value.duration || 0;
+  duration.value = actual;
+  reconcileStreamDuration(actual);
   updateSeek();
 }
 
@@ -674,7 +817,7 @@ function updateSeek() {
   if (live) {
     if (seekEl.value) {
       seekEl.value.value = 0;
-      seekEl.value.style.background = `linear-gradient(90deg, rgba(219,181,121,.8) 0%, rgba(219,181,121,.8) 0%, rgba(255,235,200,.08) 0% 100%)`;
+      seekEl.value.style.setProperty("--fill", "0%");
     }
     if (timeEl.value) {
       timeEl.value.innerHTML = `${fmtTime(v.currentTime)}<i>/</i> 直播`;
@@ -684,8 +827,7 @@ function updateSeek() {
   const ratio = v.currentTime / v.duration;
   if (seekEl.value) {
     seekEl.value.value = Math.round(ratio * 1000);
-    const fill = ratio * 100;
-    seekEl.value.style.background = `linear-gradient(90deg, #d8b97f 0%, #c9a25f ${fill}%, rgba(255,235,200,.08) ${fill}% 100%)`;
+    seekEl.value.style.setProperty("--fill", `${(ratio * 100).toFixed(2)}%`);
   }
   if (timeEl.value) {
     timeEl.value.innerHTML = `${fmtTime(v.currentTime)}<i>/</i>${fmtTime(v.duration)}`;
@@ -700,6 +842,7 @@ function onSeekInput() {
   v.currentTime = t;
   currentTime.value = t;
   updateLyricIndex(t);
+  seekEl.value.style.setProperty("--fill", `${(seekEl.value.value / 10).toFixed(2)}%`);
 }
 
 function onSeekDown() {
@@ -856,7 +999,7 @@ onMounted(() => {
     }
   }).then((un) => eventUnlisteners.push(un)).catch(() => {});
 
-  const win = window.__TAURI__?.getCurrentWindow();
+  const win = window.__TAURI__?.window?.getCurrentWindow?.();
   if (win) {
     win.onDragDropEvent(async (event) => {
       if (!event.payload) return;
@@ -929,7 +1072,11 @@ onBeforeUnmount(() => {
           <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2Z"/></svg>
           打开文件夹
         </button>
-        <button class="tbtn ghost" title="设置" @click="settingsOpen = true">
+        <button class="tbtn ghost" title="账号" @click="accountOpen = true">
+          <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M12 12a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9Zm0 2c-4.4 0-8 2.6-8 6v1a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-1c0-3.4-3.6-6-8-6Z"/></svg>
+          账号
+        </button>
+        <button class="tbtn ghost" title="设置" @click="openSettings()">
           <svg viewBox="0 0 24 24" width="16" height="16"><path fill="currentColor" d="M12 8.5A3.5 3.5 0 1 0 12 15.5 3.5 3.5 0 0 0 12 8.5Zm7.4 3.5c0-.6-.05-1.1-.15-1.6l2-1.55-2-3.4-2.35.95a7.4 7.4 0 0 0-2.7-1.55L14 1h-4l-.2 2.4a7.4 7.4 0 0 0-2.7 1.55l-2.35-.95-2 3.4 2 1.55c-.1.5-.15 1-.15 1.6s.05 1.1.15 1.6l-2 1.55 2 3.4 2.35-.95a7.4 7.4 0 0 0 2.7 1.4L10 24h4l.2-2.4a7.4 7.4 0 0 0 2.7-1.4l2.35.95 2-3.4-2-1.55c.1-.5.15-1.1.15-1.6Z"/></svg>
           关于
         </button>
@@ -937,7 +1084,7 @@ onBeforeUnmount(() => {
     </header>
 
     <!-- ===== Main area ===== -->
-    <main class="main-area">
+    <main class="main-area" :class="{ 'sidebar-open': showPlaylist }">
       <!-- Empty state -->
       <div v-if="emptyVisible" class="empty">
         <div class="empty-icon"><span class="empty-icon-inner"></span></div>
@@ -1113,7 +1260,19 @@ onBeforeUnmount(() => {
 
     <!-- modals & toast -->
     <UrlModal :open="urlModalOpen" @close="urlModalOpen = false" @submit="onUrlSubmit" />
-    <SettingsModal :open="settingsOpen" @close="settingsOpen = false" />
+    <AccountModal
+      :open="accountOpen"
+      @close="accountOpen = false"
+      @changed="onCredsSaved"
+      @manual="openManualCreds"
+    />
+    <SettingsModal
+      :open="settingsOpen"
+      :start-tab="settingsTab"
+      :focus-source="settingsFocusSource"
+      @close="onSettingsClose"
+      @saved="onCredsSaved"
+    />
     <SearchModal
       :open="searchOpen"
       :downloading-keys="downloadingKeys"

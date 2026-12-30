@@ -13,7 +13,6 @@ pub fn reason(source: &str) -> &'static str {
         "youtube" => "YouTube 已内置签名解密（sig / n-token），可直接搜索与播放，无需额外凭据。",
         "spotify" => "Spotify 需要 OAuth 的 client_id 与 client_secret。该音源已保留，但需要配置 Spotify 凭据后才能使用。",
         "moov" => "Moov 需要 MOOVUUID 设备 ID 与登录 Cookie。该音源已保留，但需要配置 Moov 凭据后才能使用。",
-        "streetvoice" => "StreetVoice 需要 csrf-token Cookie。该音源已保留，但需要配置 StreetVoice 凭据后才能使用。",
         "soda" => "Soda（汽水音乐）的播放地址需要第三方解密服务（qiuyu520.fun / qqovo.top），无法稳定直连播放。该音源已保留，但暂不直接支持播放。",
         "tidal" => "TIDAL 需要 OAuth access_token（登录授权），且其音频流为加密 vnd.tidal.bt 或 DASH 清单，需额外下载与解密，无法直接在播放器中播放。该音源已保留，但需要配置 TIDAL 凭据后才能使用。",
         _ => "该音源需要额外配置或暂不支持直接播放，当前不可用。",

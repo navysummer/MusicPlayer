@@ -82,7 +82,7 @@ pub fn search(a: &ureq::Agent, keyword: &str, limit: usize) -> Result<Vec<Online
     Ok(arr.iter().map(song_from_cloud).collect())
 }
 
-pub fn resolve_url(a: &ureq::Agent, song: &OnlineSong) -> Result<DirectUrl, String> {
+pub fn resolve_url(a: &ureq::Agent, song: &OnlineSong, cred: &str) -> Result<DirectUrl, String> {
     if song.id.is_empty() {
         return Err("缺少歌曲 ID".to_string());
     }
@@ -90,7 +90,12 @@ pub fn resolve_url(a: &ureq::Agent, song: &OnlineSong) -> Result<DirectUrl, Stri
         "https://music.163.com/api/song/enhance/player/url?id={id}&ids=%5B{id}%5D&br=320000",
         id = song.id
     );
-    let json = fetch_json(a, &url, &[("Referer", REF)]).map_err(|e| format!("网易云解析失败: {}", e))?;
+    // A logged-in cookie (MUSIC_U) unlocks full playback of VIP / paid tracks.
+    let mut headers: Vec<(&str, &str)> = vec![("Referer", REF)];
+    if !cred.trim().is_empty() {
+        headers.push(("Cookie", cred.trim()));
+    }
+    let json = fetch_json(a, &url, &headers).map_err(|e| format!("网易云解析失败: {}", e))?;
     let item = json
         .get("data")
         .and_then(|d| d.as_array())
@@ -98,6 +103,10 @@ pub fn resolve_url(a: &ureq::Agent, song: &OnlineSong) -> Result<DirectUrl, Stri
         .cloned()
         .unwrap_or(Value::Null);
     let direct = item.get("url").and_then(|u| u.as_str()).unwrap_or("");
+    // The official /player/url returns a full stream without freeTrialInfo even
+    // for a VIP track when a valid login cookie is present; a trial clip is only
+    // signalled by a non-null freeTrialInfo object.
+    let is_trial = item.get("freeTrialInfo").map(|x| !x.is_null()).unwrap_or(false);
     if !direct.is_empty() {
         let br = item.get("br").and_then(|b| b.as_u64()).unwrap_or(0);
         let quality = match br {
@@ -121,7 +130,7 @@ pub fn resolve_url(a: &ureq::Agent, song: &OnlineSong) -> Result<DirectUrl, Stri
             referer: String::new(),
             ext,
             quality,
-            preview: false,
+            preview: is_trial,
         });
     }
 
@@ -144,7 +153,12 @@ pub fn resolve_url(a: &ureq::Agent, song: &OnlineSong) -> Result<DirectUrl, Stri
                     referer: String::new(),
                     ext,
                     quality,
-                    preview: false,
+                    // A netease track only reaches this fallback when its own
+                    // /player/url gave no playable URL, which for a paid track
+                    // means no valid login cookie. The third-party resolver then
+                    // tends to hand back only a short trial clip, so flag paid
+                    // tracks as a preview to trigger the login prompt.
+                    preview: !song.free,
                 });
             }
         }

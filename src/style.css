@@ -231,6 +231,11 @@ button {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  transition: margin-right 0.3s cubic-bezier(0.2, 0.9, 0.3, 1);
+}
+
+.main-area.sidebar-open {
+  margin-right: 320px;
 }
 
 /* Empty state */
@@ -814,6 +819,7 @@ input[type="range"] {
 }
 
 .seek {
+  --fill: 0%;
   width: 100%;
   height: 20px;
   display: block;
@@ -823,7 +829,12 @@ input[type="range"] {
 .seek::-webkit-slider-runnable-track {
   height: 4px;
   border-radius: 3px;
-  background: rgba(255, 235, 200, 0.14);
+  background: linear-gradient(
+    90deg,
+    #d8b97f 0%,
+    #c9a25f var(--fill),
+    rgba(255, 235, 200, 0.14) var(--fill) 100%
+  );
 }
 
 .seek::-webkit-slider-thumb {
@@ -1047,10 +1058,42 @@ input[type="range"] {
   flex-direction: column;
   gap: 6px;
 }
+.creds-item-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
 .creds-label {
   font-size: 13px;
   letter-spacing: 2px;
   color: var(--text-soft);
+}
+.creds-login-btn {
+  flex-shrink: 0;
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--stroke-strong);
+  background: transparent;
+  color: var(--accent-3);
+  font-size: 12px;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.creds-login-btn:hover:not(:disabled) {
+  background: var(--accent-3);
+  color: #1a0f0a;
+  border-color: var(--accent-3);
+}
+.creds-login-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.creds-err {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--accent-warn, #c0392b);
 }
 .creds-input {
   width: 100%;
@@ -1084,6 +1127,126 @@ input[type="range"] {
 .creds-saved {
   font-size: 12px;
   color: var(--accent-3);
+}
+
+/* ===== 账号管理 ===== */
+.account-card {
+  width: min(460px, 90vw);
+}
+.account-note {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--text-faint);
+  margin-bottom: 16px;
+}
+.account-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 48vh;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.account-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  border: 1px solid var(--stroke);
+  border-radius: 12px;
+  background: rgba(255, 235, 200, 0.03);
+}
+.account-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.account-name {
+  font-size: 11.5px;
+  letter-spacing: 1px;
+  color: var(--text-faint);
+  padding-left: 2px;
+}
+.account-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.account-label {
+  font-size: 13px;
+  letter-spacing: 2px;
+  color: var(--text-soft);
+  white-space: nowrap;
+}
+.account-status {
+  font-size: 11px;
+  letter-spacing: 1px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--stroke);
+  color: var(--text-faint);
+  flex-shrink: 0;
+}
+.account-status.on {
+  color: #8fd6a0;
+  border-color: rgba(143, 214, 160, 0.45);
+  background: rgba(143, 214, 160, 0.08);
+}
+.account-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.account-btn {
+  padding: 5px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--stroke-strong);
+  background: transparent;
+  font-size: 12px;
+  letter-spacing: 1px;
+  cursor: pointer;
+  transition: all 0.2s ease;
+}
+.account-btn.login {
+  color: var(--accent-3);
+}
+.account-btn.login:hover:not(:disabled) {
+  background: var(--accent-3);
+  color: #1a0f0a;
+  border-color: var(--accent-3);
+}
+.account-btn.login:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.account-btn.manual {
+  color: var(--text-dim);
+}
+.account-btn.manual:hover {
+  color: var(--text);
+  border-color: var(--stroke-strong);
+}
+.account-btn.logout {
+  color: var(--accent-warn, #c0392b);
+  border-color: rgba(192, 57, 43, 0.4);
+}
+.account-btn.logout:hover {
+  background: rgba(192, 57, 43, 0.12);
+  border-color: var(--accent-warn, #c0392b);
+}
+.account-msg {
+  font-size: 12px;
+  color: var(--accent-3);
+  margin-top: 14px;
+}
+.account-err {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--accent-warn, #c0392b);
+  margin-top: 14px;
 }
 
 .about-head {
@@ -1887,8 +2050,11 @@ input[type="range"] {
 }
 
 .mv-video {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
+  object-fit: contain;
   display: block;
   background: #000;
 }

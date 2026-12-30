@@ -8,15 +8,16 @@ mod fivesing;
 mod fma;
 mod jamendo;
 mod jiosaavn;
+pub mod login_window;
 mod joox;
 mod kugou;
 mod kuwo;
 mod migu;
 mod netease;
 mod opengameart;
-mod qianqian;
 mod qq;
 mod soda;
+mod streetvoice;
 mod suno;
 mod wikimediacommons;
 mod youtube;
@@ -30,7 +31,7 @@ use tauri::Emitter;
 
 pub const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
-pub const SOURCES: [&str; 28] = ["netease", "kuwo", "migu", "qq", "kugou", "qianqian", "bilibili", "audius", "ccmixter", "deezer", "wikimediacommons", "bodian", "fivesing", "jiosaavn", "jamendo", "fma", "opengameart", "joox", "suno", "apple", "qobuz", "soundcloud", "youtube", "spotify", "moov", "streetvoice", "soda", "tidal"];
+pub const SOURCES: [&str; 27] = ["netease", "kuwo", "migu", "qq", "kugou", "bilibili", "audius", "ccmixter", "deezer", "wikimediacommons", "bodian", "fivesing", "jiosaavn", "jamendo", "fma", "opengameart", "joox", "suno", "apple", "qobuz", "soundcloud", "youtube", "spotify", "moov", "streetvoice", "soda", "tidal"];
 
 // ---------------------------------------------------------------------------
 // Data types
@@ -283,6 +284,58 @@ pub fn parse_cookie_pairs(s: &str) -> Vec<(String, String)> {
     out
 }
 
+/// Percent-decode a URL-encoded string（`%26` -> `&`、`%3D` -> `=`、`%XX` 一般情形）。
+/// 不把 `+` 当作空格（酷狗用 encodeURIComponent，`+` 不被编码为空格）。
+pub fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(h), Some(l)) = (hex_val(bytes[i + 1]), hex_val(bytes[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+/// 展开「复合 Cookie」为可匹配的键值对。
+/// 酷狗的登录态存于一个名为 `KuGoo` 的复合 Cookie，其值为 URL 编码的
+/// `a_id=..&KugooID=<userid>&t=<token>&NickName=..&UserName=..&Pic=..`。
+/// 这里将其子字段拆成独立的键值对，使调用方可按 userid / token / nickname 等
+/// 子键匹配与取用。返回原始键值对 + 展开后的子字段对。
+pub fn expand_compound_pairs(pairs: &[(String, String)]) -> Vec<(String, String)> {
+    let mut out = pairs.to_vec();
+    for (k, v) in pairs {
+        if k == "KuGoo" {
+            for sub in percent_decode(v).split('&') {
+                if let Some(eq) = sub.find('=') {
+                    let sk = sub[..eq].trim();
+                    let sv = sub[eq + 1..].trim();
+                    if !sk.is_empty() {
+                        out.push((sk.to_string(), sv.to_string()));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 /// Look up a per-source credential string from the optional credentials map.
 pub fn cred_for<'a>(creds: &'a Option<serde_json::Value>, source: &str) -> &'a str {
     creds.as_ref()
@@ -292,7 +345,7 @@ pub fn cred_for<'a>(creds: &'a Option<serde_json::Value>, source: &str) -> &'a s
 }
 
 // ---------------------------------------------------------------------------
-// Small MD5 (used for Qianqian / 91q request signing)
+// Small MD5 (used for request signing)
 // ---------------------------------------------------------------------------
 
 pub mod md5 {
@@ -388,7 +441,6 @@ fn search_one(
         "migu" => migu::search(&a, kw, limit)?,
         "qq" => qq::search(&a, kw, limit)?,
         "kugou" => kugou::search(&a, kw, limit)?,
-        "qianqian" => qianqian::search(&a, kw, limit)?,
         "bilibili" => bilibili::search(&a, kw, limit)?,
         "audius" => audius::search(&a, kw, limit)?,
         "ccmixter" => ccmixter::search(&a, kw, limit)?,
@@ -404,7 +456,8 @@ fn search_one(
         "suno" => suno::search(&a, kw, limit)?,
         "soda" => soda::search(&a, kw, limit)?,
         "youtube" => youtube::search(&a, kw, limit)?,
-        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "streetvoice" | "tidal" => {
+        "streetvoice" => streetvoice::search(&a, kw, limit)?,
+        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "tidal" => {
             credentials::search(source)?
         }
         _ => return Err(format!("未知搜索源: {}", source)),
@@ -416,12 +469,11 @@ fn search_one(
 pub fn resolve_song_url(song: &OnlineSong, creds: &Option<serde_json::Value>) -> Result<DirectUrl, String> {
     let a = agent(6, 10);
     match song.source.as_str() {
-        "netease" => netease::resolve_url(&a, song),
+        "netease" => netease::resolve_url(&a, song, cred_for(creds, "netease")),
         "kuwo" => kuwo::resolve_url(&a, song),
         "migu" => migu::resolve_url(&a, song),
         "qq" => qq::resolve_url(&a, song, cred_for(creds, "qq")),
         "kugou" => kugou::resolve_url(&a, song, cred_for(creds, "kugou")),
-        "qianqian" => qianqian::resolve_url(&a, song, cred_for(creds, "qianqian")),
         "bilibili" => bilibili::resolve_url(&a, song),
         "audius" => audius::resolve_url(&a, song),
         "ccmixter" => ccmixter::resolve_url(&a, song),
@@ -437,7 +489,8 @@ pub fn resolve_song_url(song: &OnlineSong, creds: &Option<serde_json::Value>) ->
         "suno" => suno::resolve_url(&a, song),
         "soda" => soda::resolve_url(&a, song),
         "youtube" => youtube::resolve_url(&a, song),
-        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "streetvoice" | "tidal" => {
+        "streetvoice" => streetvoice::resolve_url(&a, song),
+        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "tidal" => {
             credentials::resolve_url(song.source.as_str())
         }
         other => Err(format!("未知音源: {}", other)),
@@ -452,7 +505,6 @@ fn source_lyric(song: &OnlineSong) -> Option<String> {
         "migu" => migu::lyric(&a, song),
         "qq" => qq::lyric(&a, song),
         "kugou" => kugou::lyric(&a, song),
-        "qianqian" => qianqian::lyric(&a, song),
         "bilibili" => Ok(None),
         "audius" => audius::lyric(&a, song),
         "ccmixter" => ccmixter::lyric(&a, song),
@@ -468,7 +520,8 @@ fn source_lyric(song: &OnlineSong) -> Option<String> {
         "suno" => suno::lyric(&a, song),
         "soda" => soda::lyric(&a, song),
         "youtube" => youtube::lyric(&a, song),
-        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "streetvoice" | "tidal" => {
+        "streetvoice" => streetvoice::lyric(&a, song),
+        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "tidal" => {
             credentials::lyric(song.source.as_str())
         }
         _ => Ok(None),
@@ -490,7 +543,6 @@ fn source_avatar(song: &OnlineSong) -> Option<String> {
         "migu" => migu::avatar(&a, song),
         "qq" => qq::avatar(&a, song),
         "kugou" => kugou::avatar(&a, song),
-        "qianqian" => qianqian::avatar(&a, song),
         "bilibili" => bilibili::avatar(&a, song),
         "audius" => audius::avatar(&a, song),
         "ccmixter" => ccmixter::avatar(&a, song),
@@ -506,7 +558,8 @@ fn source_avatar(song: &OnlineSong) -> Option<String> {
         "suno" => suno::avatar(&a, song),
         "soda" => soda::avatar(&a, song),
         "youtube" => youtube::avatar(&a, song),
-        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "streetvoice" | "tidal" => {
+        "streetvoice" => streetvoice::avatar(&a, song),
+        "apple" | "qobuz" | "soundcloud" | "spotify" | "moov" | "tidal" => {
             credentials::avatar(song.source.as_str())
         }
         _ => Ok(None),
@@ -755,9 +808,6 @@ fn parse_playlist(url: &str) -> Result<PlaylistResult, String> {
     if lower.contains("bilibili.com") || lower.contains("b23.tv") {
         return Err("B 站暂不支持导入收藏夹/合集，请搜索视频直接播放".to_string());
     }
-    if lower.contains("music.91q.com") || lower.contains("taihe.com") {
-        return Err("千千音乐歌单暂不支持导入".to_string());
-    }
     Err("暂不支持该链接，可粘贴网易云、QQ 音乐或酷我歌单链接".to_string())
 }
 
@@ -985,28 +1035,86 @@ pub fn netease_find_song_id(a: &ureq::Agent, keyword: &str) -> Option<String> {
 pub use stream::uri_encode;
 
 #[cfg(test)]
+mod diag {
+    use super::*;
+    use std::io::Read;
+
+    #[test]
+    #[ignore]
+    fn chengdu_duration() {
+        let a = agent(6, 30);
+        for src in ["netease", "kuwo"] {
+            match search_one(src, "成都 赵雷", 5, &None) {
+                Ok(list) => {
+                    for s in list.iter().filter(|s| s.title.trim() == "成都").take(1) {
+                        match resolve_song_url(s, &None) {
+                            Ok(d) => {
+                                let mut req = a.get(&d.url);
+                                if !d.referer.is_empty() {
+                                    req = req.set("Referer", &d.referer);
+                                }
+                                match req.call() {
+                                    Ok(resp) => {
+                                        let len = resp.header("content-length").map(|v| v.to_string());
+                                        let mut reader = resp.into_reader();
+                                        let mut buf = Vec::new();
+                                        let _ = reader.read_to_end(&mut buf);
+                                        println!(
+                                            "BYTES src={} meta_dur={}s clen={:?} actual_bytes={} approx_s={:.1} preview={} url={}",
+                                            src, s.duration, len, buf.len(),
+                                            buf.len() as f64 / 16000.0, d.preview, &d.url[..d.url.len().min(80)]
+                                        );
+                                    }
+                                    Err(e) => println!("FETCH src={} err={}", src, e),
+                                }
+                            }
+                            Err(e) => println!("RESOLVE src={} err={}", src, e),
+                        }
+                    }
+                }
+                Err(e) => println!("SEARCH src={} err={}", src, e),
+            }
+        }
+        // Inspect raw netease player/url response fields (trial detection signal).
+        let u = "https://music.163.com/api/song/enhance/player/url?id=436514312&ids=%5B436514312%5D&br=320000";
+        if let Ok(v) = fetch_json(&a, u, &[("Referer", "https://music.163.com/")]) {
+            let x = v.get("data").and_then(|d| d.as_array()).and_then(|a| a.first()).cloned().unwrap_or(serde_json::Value::Null);
+            println!(
+                "RAW url={:?} fee={:?} payed={:?} freeTrialInfo={:?} size={:?} code={:?}",
+                x.get("url").and_then(|u| u.as_str()).map(|u| u.len()),
+                x.get("fee").and_then(|f| f.as_i64()),
+                x.get("payed").and_then(|p| p.as_i64()),
+                x.get("freeTrialInfo"),
+                x.get("size").and_then(|s| s.as_i64()),
+                v.get("code").and_then(|c| c.as_i64()),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
 mod smoke {
     use super::*;
 
     #[test]
     #[ignore]
     fn online_smoke() {
-        let items = search_one("netease", "晴天", 3).unwrap();
+        let items = search_one("netease", "晴天", 3, &None).unwrap();
         assert!(!items.is_empty(), "netease search empty");
         println!("netease[0] = {:?}", items[0]);
-        let direct = resolve_song_url(&items[0]);
+        let direct = resolve_song_url(&items[0], &None);
         println!("netease url = {:?}", direct.as_ref().map(|d| (&d.url, &d.quality, d.preview)));
         println!("netease lyric len = {:?}", source_lyric(&items[0]).map(|t| t.len()));
         println!("netease avatar = {:?}", source_avatar(&items[0]));
         println!("netease mv = {:?}", resolve_mv(&items[0], 0).map(|m| (m.title, m.streams.len())));
 
-        for src in ["kuwo", "migu", "qq", "kugou", "qianqian", "bilibili"] {
-            match search_one(src, "晴天", 3) {
+        for src in ["kuwo", "migu", "qq", "kugou", "bilibili"] {
+            match search_one(src, "晴天", 3, &None) {
                 Ok(list) => {
                     println!("{} search ok: {} items", src, list.len());
                     if let Some(first) = list.first() {
                         println!("  first = {} - {} ({})", first.title, first.artist, first.id);
-                        match resolve_song_url(first) {
+                        match resolve_song_url(first, &None) {
                             Ok(d) => println!("  url = {} [{}] preview={}", &d.url[..d.url.len().min(90)], d.quality, d.preview),
                             Err(e) => println!("  url err = {}", e),
                         }
@@ -1018,7 +1126,7 @@ mod smoke {
             }
         }
 
-        if let Ok(list) = search_one("bilibili", "晴天 周杰伦", 2) {
+        if let Ok(list) = search_one("bilibili", "晴天 周杰伦", 2, &None) {
             if let Some(first) = list.first() {
                 println!("bili mv = {:?}", resolve_mv(first, 12345).map(|m| (m.title, m.streams.len(), m.streams.first().map(|s| s.url.clone()))));
             }
@@ -1029,12 +1137,12 @@ mod smoke {
     #[ignore]
     fn online_smoke_international() {
         for src in ["audius", "ccmixter", "deezer", "wikimediacommons", "bodian", "fivesing", "jiosaavn", "jamendo", "fma", "opengameart", "joox", "suno", "apple", "qobuz", "soundcloud", "youtube", "spotify", "moov", "streetvoice", "soda", "tidal"] {
-            match search_one(src, "hello", 3) {
+            match search_one(src, "hello", 3, &None) {
                 Ok(list) => {
                     println!("{} search ok: {} items", src, list.len());
                     if let Some(first) = list.first() {
                         println!("  first = {} - {} ({})", first.title, first.artist, first.id);
-                        match resolve_song_url(first) {
+                        match resolve_song_url(first, &None) {
                             Ok(d) => println!("  url = {} [{}] preview={}", &d.url[..d.url.len().min(80)], d.quality, d.preview),
                             Err(e) => println!("  url err = {}", e),
                         }
@@ -1056,9 +1164,9 @@ mod smoke_proxy {
     #[ignore]
     fn bilibili_proxy_stream() {
         // Live streaming through the local /remote proxy for a referer-gated Bilibili CDN url.
-        let list = search_one("bilibili", "晴天 周杰伦", 2).unwrap();
+        let list = search_one("bilibili", "晴天 周杰伦", 2, &None).unwrap();
         let first = list.first().expect("bilibili result");
-        let direct = resolve_song_url(first).expect("resolve bilibili audio url");
+        let direct = resolve_song_url(first, &None).expect("resolve bilibili audio url");
         let mut server = crate::stream::StreamServer::new();
         let port = server.start().unwrap();
         let url = stream::remote_url(port, &direct.url, &direct.referer);

@@ -106,9 +106,11 @@ pub fn resolve_url(a: &ureq::Agent, song: &OnlineSong, cred: &str) -> Result<Dir
 
     // Login cookies (userid / token / dfid) unlock paid tracks; without them most
     // songs return an empty URL. Anonymous requests still work for free tracks.
-    let cookies = parse_cookie_pairs(cred);
-    let token = get_cookie(&cookies, &["token"]);
-    let userid = get_cookie(&cookies, &["userid"]);
+    // 酷狗的登录态常存于复合 Cookie `KuGoo`（a_id=..&KugooID=<userid>&t=<token>），
+    // 这里先展开它，再按子键匹配，兼容只含 KuGoo 的凭据字符串。
+    let cookies = crate::online::expand_compound_pairs(&parse_cookie_pairs(cred));
+    let token = get_cookie(&cookies, &["token", "t"]);
+    let userid = get_cookie(&cookies, &["userid", "KugooID"]);
     let dfid_from_cookie = get_cookie(&cookies, &["dfid"]);
 
     // Device identity: a fresh mid per request (mirrors musicdl initdevice).

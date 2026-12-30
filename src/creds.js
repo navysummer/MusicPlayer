@@ -3,27 +3,40 @@
 
 const KEY = "qinyun.source.creds";
 
+// 支持「官方登录页弹窗」自动获取凭据的音源：后端 online_login_window
+// 会在子 webview 打开官方登录页，用户登录后自动捕获该站点的 Cookie。
+// 其余音源（如 Jamendo 的 client_id 是 API 密钥，非登录 Cookie）仍需手动填写。
+export const POPUP_LOGIN_SOURCES = ["netease", "qq", "kugou"];
+
+// 账号管理面板中列出的音源：4 个可用官方登录页自动获取 Cookie，
+// 加上 Jamendo（client_id 为 API 密钥，需手动配置）。
+export const ACCOUNT_SOURCES = [...POPUP_LOGIN_SOURCES, "jamendo"];
+
 // 可配置凭据的音源及提示文案。
 export const CRED_SOURCES = [
   {
+    key: "netease",
+    label: "网易云音乐",
+    login: true,
+    hint: "点击「网页登录」按钮，在弹出的官方登录页完成登录后，自动获取 Cookie。",
+  },
+  {
     key: "qq",
     label: "QQ 音乐",
-    hint: "登录 y.qq.com 后，从浏览器开发者工具复制 Cookie（需包含 uin 与 qqmusic_key）。",
+    login: true,
+    hint: "点击「网页登录」按钮，在弹出的官方登录页完成登录后，自动获取 Cookie。",
   },
   {
     key: "kugou",
     label: "酷狗",
-    hint: "登录 kugou.com 后，复制 Cookie（需包含 userid 与 token）。",
-  },
-  {
-    key: "qianqian",
-    label: "千千",
-    hint: "登录 music.91q.com 后，复制 access_token（或包含 access_token= 的 Cookie）。",
+    login: true,
+    hint: "点击「网页登录」按钮，在弹出的官方登录页完成登录后，自动获取 Cookie。",
   },
   {
     key: "jamendo",
     label: "Jamendo",
-    hint: "在 developer.jamendo.com 免费注册后，复制你的 client_id（API 密钥）。",
+    login: false,
+    hint: "在 developer.jamendo.com 免费注册后，复制你的 client_id（API 密钥）粘贴到下方。",
   },
   {
     key: "youtube",
