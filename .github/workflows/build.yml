@@ -174,10 +174,50 @@ jobs:
         shell: bash
         run: pnpm install --frozen-lockfile
 
+      - name: Install libclang for bindgen
+        run: sudo apt-get update -qq && sudo apt-get install -yqq libclang-dev clang
+
       - name: Build Android APK
         shell: bash
+        env:
+          # rquickjs-sys has no prebuilt Android bindings; bindgen generates
+          # them and needs the NDK sysroot (libclang installed below).
+          BINDGEN_EXTRA_CLANG_ARGS_aarch64_linux_android: --sysroot=${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+          BINDGEN_EXTRA_CLANG_ARGS_armv7_linux_androideabi: --sysroot=${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+          BINDGEN_EXTRA_CLANG_ARGS_i686_linux_android: --sysroot=${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+          BINDGEN_EXTRA_CLANG_ARGS_x86_64_linux_android: --sysroot=${{ env.NDK_HOME }}/toolchains/llvm/prebuilt/linux-x86_64/sysroot
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           pnpm tauri android init --ci
+          # Release signing: use the keystore from secrets when configured;
+          # otherwise generate an ephemeral self-signed key so the APK is
+          # installable (signature changes per run until secrets are set).
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore.jks"
+            STORE_PASSWORD="$ANDROID_KEYSTORE_PASSWORD"
+            KEY_ALIAS="${ANDROID_KEY_ALIAS:-upload}"
+            KEY_PASSWORD="${ANDROID_KEY_PASSWORD:-$ANDROID_KEYSTORE_PASSWORD}"
+            echo "Signing with keystore from secrets"
+          else
+            STORE_PASSWORD="$(openssl rand -base64 24)"
+            KEY_ALIAS="upload"
+            KEY_PASSWORD="$STORE_PASSWORD"
+            keytool -genkeypair -keystore "$RUNNER_TEMP/keystore.jks" -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass "$STORE_PASSWORD" -keypass "$KEY_PASSWORD" \
+              -dname "CN=MusicPlayer, O=navysummer, C=CN"
+            echo "::warning::ANDROID_KEYSTORE_BASE64 secret not set; using an ephemeral signing key. Configure the secret for a stable signature."
+          fi
+          cat > src-tauri/gen/android/keystore.properties <<EOF
+          storeFile=$RUNNER_TEMP/keystore.jks
+          storePassword=$STORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          python3 .github/scripts/android-signing.py
           pnpm tauri android build --apk
 
       - name: Upload APK
@@ -226,9 +266,12 @@ jobs:
         shell: bash
         run: |
           pnpm tauri ios init --ci
-          if [ -f src-tauri/gen/apple/Podfile ]; then
-            (cd src-tauri/gen/apple && pod install)
-          fi
+          # rquickjs-sys has no prebuilt iOS bindings; bindgen generates
+          # them and needs the iPhoneOS SDK sysroot + Xcode libclang.
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path)"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          export BINDGEN_EXTRA_CLANG_ARGS_x86_64_apple_ios="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)"
           pnpm tauri ios build --no-sign
 
       - name: Upload IPA
@@ -236,6 +279,60 @@ jobs:
         with:
           name: iOS
           path: src-tauri/gen/apple/build/
+
+  ios-test:
+    name: iOS Simulator Test
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim,x86_64-apple-ios
+
+      - name: Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+
+      - name: Install JS dependencies
+        shell: bash
+        run: pnpm install --frozen-lockfile
+
+      - name: Install iOS build tools
+        shell: bash
+        run: |
+          command -v pod >/dev/null || brew install cocoapods
+          command -v xcodegen >/dev/null || brew install xcodegen
+
+      - name: Build iOS simulator test app (no signing)
+        shell: bash
+        run: |
+          pnpm tauri ios init --ci
+          # rquickjs-sys has no prebuilt iOS bindings; bindgen generates
+          # them and needs the iPhoneOS SDK sysroot + Xcode libclang.
+          export LIBCLANG_PATH="$(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/lib"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios="--sysroot=$(xcrun --sdk iphoneos --show-sdk-path)"
+          export BINDGEN_EXTRA_CLANG_ARGS_aarch64_apple_ios_sim="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          export BINDGEN_EXTRA_CLANG_ARGS_x86_64_apple_ios="--sysroot=$(xcrun --sdk iphonesimulator --show-sdk-path)"
+          pnpm tauri ios build --debug --target aarch64-sim --no-sign
+
+      - name: Upload simulator test app
+        uses: actions/upload-artifact@v7
+        with:
+          name: iOS-simulator-test
+          path: src-tauri/gen/apple/build/
+          if-no-files-found: error
 
   # ── Release (only on tag push) ──────────────────────────────────
   release:

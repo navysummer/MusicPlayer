@@ -4,3 +4,7 @@ src-tauri/target/
 *.log
 .DS_Store
 save_music.txt
+*.jks
+keystore.properties
+ANDROID_KEYSTORE_BASE64.txt
+keystore-password.txt
